@@ -1,0 +1,35 @@
+name: care-guide
+
+services:
+  backend:
+    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the published backend image}
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
+      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
+    command:
+      - /bin/sh
+      - -ec
+      - |
+        python manage.py migrate --noinput
+        exec gunicorn --bind=0.0.0.0:8000 config.wsgi:application
+    volumes:
+      - django_data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=3).close()"]
+      interval: 5s
+      timeout: 4s
+      retries: 12
+
+  frontend:
+    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to the published frontend image}
+    restart: unless-stopped
+    depends_on:
+      backend:
+        condition: service_healthy
+    ports:
+      # Keep this bound to loopback. The host HTTPS proxy must overwrite X-Forwarded-Proto.
+      - "127.0.0.1:${APP_PORT:-3000}:80"
+
+volumes:
+  django_data:

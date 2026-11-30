@@ -1,0 +1,53 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      COMPOSE_FILE: docker/docker-compose.yml
+      BACKEND_IMAGE: care-guide-backend:ci
+      FRONTEND_IMAGE: care-guide-frontend:ci
+      DJANGO_SECRET_KEY: ci-only-key-for-production-container-smoke-tests
+      DJANGO_ALLOWED_HOSTS: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check workflow copies
+        run: |
+          diff -u github/testing.yml .github/workflows/testing.yml
+          diff -u github/deployment.yml .github/workflows/deployment.yml
+      - name: Build images
+        run: |
+          docker build -f docker/backend.Dockerfile -t "$BACKEND_IMAGE" .
+          docker build -f docker/frontend.Dockerfile -t "$FRONTEND_IMAGE" .
+      - name: Check Django and run tests
+        run: docker compose run --rm --no-deps backend sh -ec 'python manage.py check && python manage.py test'
+      - name: Smoke test the stack
+        run: |
+          docker compose up -d --pull never --wait --wait-timeout 90
+          for route in / /admin/login/ /static/admin/css/base.css; do
+            status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
+              --header 'X-Forwarded-Proto: https' --output /dev/null --write-out '%{http_code}' \
+              "http://127.0.0.1:3000${route}")
+            test "$status" = 200
+          done
+          status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            http://127.0.0.1:3000/admin/login/)
+          test "$status" = 301
+      - name: Show service logs
+        if: failure()
+        run: docker compose logs
+      - name: Stop services
+        if: always()
+        run: docker compose down --volumes
