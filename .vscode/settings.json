@@ -1,0 +1,7 @@
+{
+    "tailwindCSS.emmetCompletions": false,
+    "css.lint.unknownAtRules": "ignore",
+    "files.exclude": {
+        "**/__pycache__": true
+    }
+}
