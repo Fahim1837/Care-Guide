@@ -99,6 +99,8 @@ it('finds the supplier, opens the source location, and returns to the same revie
   expect(screen.getByText('1 result')).toBeVisible()
   await user.click(within(row).getByRole('link', { name: 'Review' }))
   expect(await screen.findByRole('heading', { name: 'Review invoice' })).toBeVisible()
+  const back = within(screen.getByRole('main')).getByRole('link', { name: 'Invoices' })
+  expect(back.querySelector('svg.lucide-chevron-left')).toBeInTheDocument()
   await user.click(screen.getByRole('link', { name: 'Cancel' }))
   expect(router.state.location.search).toBe('?q=Common+Desk+Supply&review=true')
 })
@@ -145,6 +147,7 @@ it('keeps the saved summary and edit action available when the PDF fails', async
   failPreview = true
   open('/invoices/' + first + '/preview')
   expect(await screen.findByRole('heading', { name: 'INV-1' })).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Back to invoices' }).querySelector('svg.lucide-chevron-left')).toBeInTheDocument()
   expect(screen.getByText('Common Desk Supply')).toBeVisible()
   expect(await screen.findByText('PDF request interrupted.')).toBeVisible()
   expect(screen.getByRole('link', { name: 'Edit invoice' })).toBeVisible()

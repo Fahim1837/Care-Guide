@@ -32,9 +32,11 @@ Invoices opened from the [Documents section](documents.md#documents-guide-implem
 11. The editor shows source evidence and a grouped, deduplicated review checklist with focusable field links that update as the draft changes. A reviewer can keep, exclude and restore an extracted section. An incomplete manual invoice remains saveable.
 12. The editor leads with identity, places optional name and PO in References and retains End date. An empty invoice offers a first line and optional source link. Long drafts show item position and keep Save in reach. Mobile line items stack. Amount comparisons preserve saved values until the user chooses a correction, including when an amount is zero. Leaving a dirty form asks whether to discard.
 13. The preview shows the number, parties, date, total, generated filename, and original source. The app presents its actions together and retains summary and editing when the PDF fails independently.
+14. The editor and preview show a left chevron on their back links, matching the [Documents detail view](documents.md#acceptance-criteria).
 
 ## TODOs
 
+- [x] Test AC14 in the editor and preview. Replace the back icons and rerun the frontend checks.
 - [x] Test AC10 in the register search and pagination cases, AC11 in the review classification and checklist cases, AC12 in the create and draft protection cases, and AC13 in the preview success and failure cases.
 - [x] Implement responsive register, editor and preview, source evidence, classification and draft protection.
 - [x] Run frontend checks and relevant deployment verification.
@@ -50,6 +52,7 @@ Invoices opened from the [Documents section](documents.md#documents-guide-implem
 
 ## Verification
 
+- AC14 failed at the missing chevrons in the editor and preview before implementation. After replacement, all 45 tests, ESLint, TypeScript and Vite build passed. Vite reported the existing bundle size warning.
 - Red. The new interactions failed on the missing supplier, unidentified source section, line range and preview heading.
 - Green. All 38 frontend tests, lint and build passed. Vite reported its bundle-size warning.
 - Chrome at 1,920 px and 390 px checked the redesigned section through the production Nginx image and supplied 200-page report. The register showed both parties and the page range, the source link opened extracted page 187, and the original PDF opened at page 1 beside classification. The review queue survived exclusion and restoration. The mobile register, editor and preview fit the viewport. The long editor stacked its fields, kept Save visible and paged through 28 lines. The preview retained its summary and edit action during an interrupted PDF request and recovered on retry.

@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { AlertDialog } from '@base-ui/react/alert-dialog'
-import { ArrowLeft, Plus, Trash2 } from 'lucide-react'
+import { ChevronLeft, Plus, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import {
   useFieldArray, useForm, useWatch, type FieldPath, type UseFormReturn,
@@ -446,7 +446,7 @@ export default function InvoiceEditor() {
   return (
     <section className={invoicePageClass}>
       <Button variant="ghost" nativeButton={false} role="link" render={<Link to={register} state={{ focusResult: Boolean(documentReturn) }} />}>
-        <ArrowLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Invoices'}
+        <ChevronLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Invoices'}
       </Button>
       {invoiceId ? <ExistingInvoiceForm key={invoiceId} id={invoiceId} /> : <InvoiceForm />}
     </section>

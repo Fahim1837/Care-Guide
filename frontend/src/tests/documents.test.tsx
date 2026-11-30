@@ -120,7 +120,9 @@ it('returns to the filtered register and focuses the originating result', async 
   await user.click(await screen.findByRole('link', { name: 'Edit invoice' }))
   await user.click(await screen.findByRole('link', { name: 'Cancel' }))
   expect(await screen.findByRole('button', { name: /INV-1/ })).toHaveAttribute('aria-pressed', 'true')
-  await user.click(await screen.findByRole('link', { name: 'Back to documents' }))
+  const back = await screen.findByRole('link', { name: 'Back to documents' })
+  expect(back.querySelector('svg.lucide-chevron-left')).toBeInTheDocument()
+  await user.click(back)
   expect(screen.getByRole('searchbox', { name: 'Search documents' })).toHaveValue('invoice')
   expect(screen.getByRole('button', { name: /Completed/ })).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(screen.getByRole('link', { name: 'Open Invoice.pdf' })).toHaveFocus())
@@ -143,6 +145,37 @@ it('searches by mode, pages, and filters by processing status', async () => {
   expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
     url: base, params: expect.objectContaining({ mode: 'semantic', q: 'invalid', status: 'failed', offset: 0 }),
   }))
+})
+
+it('uses a native register table and opens details from the row without intercepting selection', async () => {
+  const user = open('/documents?q=invoice')
+  const table = await screen.findByRole('table', { name: 'Document register' })
+  expect(table.tagName).toBe('TABLE')
+  for (const name of ['Document', 'Processing', 'Results', 'Added', 'Actions']) {
+    expect(within(table).getByRole('columnheader', { name }).tagName).toBe('TH')
+  }
+  const row = within(table).getByRole('row', { name: /Invoice.pdf/ })
+  const selection = within(row).getByRole('checkbox', { name: 'Select Invoice.pdf' })
+  await user.click(selection)
+  expect(selection).toBeChecked()
+  expect(router.state.location.pathname).toBe('/documents')
+  await user.click(within(row).getByText('1 numbered'))
+  expect(router.state.location.pathname).toBe('/documents/doc-1')
+  expect(new URLSearchParams(router.state.location.search).get('back')).toBe('/documents?q=invoice')
+})
+
+it('shows an icon-only row link and puts Recover in the failed document actions', async () => {
+  const user = open()
+  const table = await screen.findByRole('table', { name: 'Document register' })
+  const openLink = within(table).getByRole('link', { name: 'Open Invoice.pdf' })
+  expect(openLink.querySelector('svg.lucide-arrow-right')).toBeInTheDocument()
+  expect(openLink.textContent).toBe('')
+  const row = within(table).getByRole('row', { name: /Invalid.pdf/ })
+  expect(within(row).queryByRole('link', { name: 'Recover Invalid.pdf' })).not.toBeInTheDocument()
+  await user.click(within(row).getByRole('button', { name: 'Actions for Invalid.pdf' }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Recover' }))
+  expect(router.state.location.pathname).toBe('/documents/doc-2')
+  expect(await screen.findByRole('button', { name: /retry/i })).toBeVisible()
 })
 
 it('validates the file selection and sends the batch as multipart files', async () => {

@@ -1,10 +1,11 @@
-import { ArrowRight, Ellipsis, FileSearch, FileText, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
+import { ArrowRight, Ellipsis, FileSearch, FileText, RotateCcw, Search, SlidersHorizontal, Trash2 } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import DeleteConfirmation from '@/components/ui/delete-confirmation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { RegisterRow, RegisterSelectionCell, RegisterTable, registerCellClass as cell } from '@/components/ui/register-table'
 import WorkspaceSelect, { type SelectOption } from '@/components/ui/workspace-select'
 import { routes } from '@/lib/routes'
 import { documentResultPath, documentsPageClass } from './documentNavigation'
@@ -28,8 +29,13 @@ const kinds: SelectOption<DocumentFilters['kind']>[] = [
   ...documentKinds.map((value) => ({ value, label: value.toUpperCase() })),
 ]
 type Confirmation = { request: DocumentDeletion; title: string }
-const grid = 'lg:grid lg:grid-cols-[1.25rem_minmax(12rem,2.1fr)_minmax(6rem,0.9fr)_minmax(7rem,1.1fr)_6.5rem_auto] lg:items-center lg:gap-3'
-const actionFor = (row: DocumentSummary) => row.status === 'failed' ? 'Recover' : row.review_count ? 'Review' : 'Open'
+const columns = [
+  { label: 'Document' },
+  { label: 'Processing', className: 'xl:w-[16%]' },
+  { label: 'Results', className: 'xl:w-[23%]' },
+  { label: 'Added', className: 'xl:w-[13%]' },
+  { label: 'Actions', className: 'text-right xl:w-28' },
+]
 
 function readFilters(params: URLSearchParams): DocumentFilters {
   return {
@@ -70,11 +76,12 @@ function SearchTools({ filters, onChange }: { filters: DocumentFilters; onChange
   )
 }
 
-function RegisterRow({ row, register, checked, disabled, busy, onSelect, onDelete }: {
+function DocumentRow({ row, register, checked, disabled, busy, onSelect, onDelete }: {
   row: DocumentSummary; register: string; checked: boolean; disabled: boolean; busy: boolean
   onSelect: (checked: boolean) => void; onDelete: () => void
 }) {
-  const action = actionFor(row)
+  const navigate = useNavigate()
+  const action = row.review_count ? 'Review' : 'Open'
   const details = documentResultPath(row.id, { back: register })
   const match = row.match
   const matchPath = match && documentResultPath(row.id, {
@@ -91,56 +98,61 @@ function RegisterRow({ row, register, checked, disabled, busy, onSelect, onDelet
   ].filter(Boolean)
 
   return (
-    <div role="row" className={grid + ' grid grid-cols-[1.25rem_minmax(0,1fr)_auto] gap-x-3 gap-y-2 px-4 py-3 hover:bg-muted/30'}>
-      <div role="cell" className="row-start-1 pt-1 lg:pt-0">
-        <input type="checkbox" className="size-4 accent-primary" aria-label={'Select ' + row.name}
-          disabled={disabled} checked={checked} onChange={(event) => onSelect(event.target.checked)} />
-      </div>
-      <div role="rowheader" className="col-span-2 col-start-2 row-start-1 min-w-0 lg:col-span-1">
+    <RegisterRow onOpen={() => void navigate(details)}>
+      <RegisterSelectionCell aria-label={'Select ' + row.name} disabled={disabled} checked={checked}
+        onChange={(event) => onSelect(event.target.checked)} />
+      <th scope="row" role="rowheader" className={cell + ' max-xl:col-span-3 max-xl:col-start-2 max-xl:row-start-1 max-xl:pt-1.5'}>
         <div className="flex min-w-0 items-start gap-2.5">
           <span className="grid size-8 shrink-0 place-items-center rounded-md bg-primary/10 text-primary">
             <FileText aria-hidden="true" className="size-4" />
           </span>
           <div className="min-w-0">
-            <Link to={details} className="font-medium wrap-anywhere underline-offset-4 hover:underline focus-visible:underline">{row.name}</Link>
-            <p className="text-xs text-muted-foreground">{row.kind.toUpperCase()}</p>
+            <Link to={details} className="font-semibold text-primary hover:underline">{row.name}</Link>
+            <p className="text-xs font-normal text-muted-foreground">{row.kind.toUpperCase()}</p>
           </div>
         </div>
-        {match && match.kind !== 'filename' && (
-          <Link to={matchPath!} className="mt-1 block wrap-anywhere text-xs text-primary underline-offset-4 hover:underline">
+        {match && matchPath && match.kind !== 'filename' && (
+          <Link to={matchPath} className="mt-1 block text-xs font-normal text-primary underline-offset-4 hover:underline">
             {match.kind === 'concept' ? 'Related term' : match.source_label || 'Matching invoice'} · {match.text}
           </Link>
         )}
-      </div>
-      <div role="cell" className="col-start-2 row-start-2 lg:col-start-3 lg:row-start-1"><DocumentStatus document={row} /></div>
-      <div role="cell" className="col-start-2 row-start-3 text-xs text-muted-foreground tabular-nums lg:col-start-4 lg:row-start-1 lg:text-sm">
+      </th>
+      <td role="cell" className={cell + ' max-xl:col-start-2 max-xl:row-start-2'}><DocumentStatus document={row} /></td>
+      <td role="cell" className={cell + ' text-muted-foreground tabular-nums max-xl:col-start-2 max-xl:row-start-3 max-xl:text-xs'}>
         {row.status === 'completed' ? (
           <><span>{results[0]}</span>{results.length > 1 && (
             <span className="font-medium text-amber-800 dark:text-amber-300"> · {results.slice(1).join(' · ')}</span>
           )}</>
         ) : <span>{row.status === 'failed' ? 'Processing failed' : 'Results pending'}</span>}
-      </div>
-      <div role="cell" className="col-start-2 row-start-4 text-xs text-muted-foreground tabular-nums lg:col-start-5 lg:row-start-1">
+      </td>
+      <td role="cell" className={cell + ' text-xs text-muted-foreground tabular-nums max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-3 max-xl:text-right'}>
         <time dateTime={row.created}>{new Date(row.created).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' })}</time>
-      </div>
-      <div role="cell" className="col-start-3 row-span-2 row-start-2 flex items-center justify-end gap-1 lg:col-start-6 lg:row-span-1 lg:row-start-1">
-        <Button id={'document-action-' + row.id} aria-label={action + ' ' + row.name} nativeButton={false} role="link"
-          render={<Link to={details} />} variant={row.review_count ? 'secondary' : 'ghost'} size="sm">
-          {action} <ArrowRight aria-hidden="true" />
-        </Button>
-        <DropdownMenu>
-        <DropdownMenuTrigger id={'document-menu-' + row.id} render={<Button size="icon-sm" variant="ghost" />} aria-label={'Actions for ' + row.name}>
-            <Ellipsis aria-hidden="true" />
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuItem disabled={busy || isActiveDocument(row.status)} variant="destructive"
-              aria-label={'Delete ' + row.name} onClick={onDelete}>
-              <Trash2 aria-hidden="true" /> Delete
-            </DropdownMenuItem>
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
-    </div>
+      </td>
+      <td role="cell" className="max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-2 xl:pr-1">
+        <div className="flex items-center justify-end gap-1" onClick={(event) => event.stopPropagation()}>
+          <Button id={'document-action-' + row.id} aria-label={action + ' ' + row.name} title={action} nativeButton={false} role="link"
+            render={<Link to={details} />} variant={row.review_count ? 'secondary' : 'ghost'} size="icon" className="size-10">
+            <ArrowRight aria-hidden="true" />
+          </Button>
+          <DropdownMenu>
+            <DropdownMenuTrigger id={'document-menu-' + row.id} render={<Button className="size-10" size="icon" variant="ghost" />} aria-label={'Actions for ' + row.name}>
+              <Ellipsis aria-hidden="true" />
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              {row.status === 'failed' && (
+                <DropdownMenuItem onClick={() => void navigate(details)}>
+                  <RotateCcw aria-hidden="true" /> Recover
+                </DropdownMenuItem>
+              )}
+              <DropdownMenuItem disabled={busy || isActiveDocument(row.status)} variant="destructive"
+                aria-label={'Delete ' + row.name} onClick={onDelete}>
+                <Trash2 aria-hidden="true" /> Delete
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </td>
+    </RegisterRow>
   )
 }
 
@@ -300,30 +312,22 @@ export default function Documents() {
           </div>
         )}
         {page.isSuccess && rows.length > 0 && (
-          <div role="table" aria-label="Document register" className="border-t">
-            <div role="row" className={grid + ' flex items-center gap-3 bg-muted/55 px-4 py-2.5 text-xs font-medium text-muted-foreground'}>
-              <div role="columnheader">
-                <input type="checkbox" className="size-4 accent-primary" disabled={busy || !eligible.length}
-                  aria-label="Select all deletable documents on this page" checked={allMarked}
-                  ref={(element) => { if (element) element.indeterminate = !allMarked && selected.length > 0 }}
-                  onChange={(event) => { setAllMatching(undefined); setSelection(event.target.checked ? eligible : []) }} />
-              </div>
-              <div role="columnheader"><span className="lg:hidden">Select page</span><span className="hidden lg:inline">Document</span></div>
-              <div role="columnheader" className="sr-only lg:not-sr-only">Processing</div>
-              <div role="columnheader" className="sr-only lg:not-sr-only">Results</div>
-              <div role="columnheader" className="sr-only lg:not-sr-only">Added</div>
-              <div role="columnheader" className="sr-only lg:not-sr-only">Action</div>
-            </div>
-            <div role="rowgroup" className="divide-y">
-              {rows.map((row) => {
-                const inactive = !isActiveDocument(row.status)
-                return <RegisterRow key={row.id} row={row} register={register} busy={busy}
-                  disabled={busy || !inactive || Boolean(allMatching)} checked={inactive && (Boolean(allMatching) || selected.includes(row.id))}
-                  onSelect={(checked) => setSelection(checked ? [...selection, row.id] : selection.filter((id) => id !== row.id))}
-                  onDelete={() => requestDeletion({ id: row.id }, 'Delete ' + row.name + '?', 'document-menu-' + row.id)} />
-              })}
-            </div>
-          </div>
+          <RegisterTable caption="Document register" columns={columns} selection={{
+            'aria-label': 'Select all deletable documents on this page', checked: allMarked,
+            disabled: busy || !eligible.length, indeterminate: !allMarked && selected.length > 0,
+            onChange: (event) => {
+              setAllMatching(undefined)
+              setSelection(event.target.checked ? eligible : [])
+            },
+          }}>
+            {rows.map((row) => {
+              const inactive = !isActiveDocument(row.status)
+              return <DocumentRow key={row.id} row={row} register={register} busy={busy}
+                disabled={busy || !inactive || Boolean(allMatching)} checked={inactive && (Boolean(allMatching) || selected.includes(row.id))}
+                onSelect={(checked) => setSelection(checked ? [...selection, row.id] : selection.filter((id) => id !== row.id))}
+                onDelete={() => requestDeletion({ id: row.id }, 'Delete ' + row.name + '?', 'document-menu-' + row.id)} />
+            })}
+          </RegisterTable>
         )}
         {page.isSuccess && (count > 0 || offset > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-2 border-t px-4 py-2.5 text-sm text-muted-foreground">

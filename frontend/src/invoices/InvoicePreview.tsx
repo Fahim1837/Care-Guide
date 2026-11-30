@@ -1,4 +1,4 @@
-import { ArrowLeft, ExternalLink, Pencil } from 'lucide-react'
+import { ChevronLeft, ExternalLink, Pencil } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -41,7 +41,7 @@ export default function InvoicePreview() {
     <section className={invoicePageClass}>
       <Button variant="ghost" nativeButton={false} role="link"
         render={<Link to={documentReturn ?? invoiceRegisterPath(search)} state={{ focusResult: Boolean(documentReturn) }} />}>
-        <ArrowLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Back to invoices'}
+        <ChevronLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Back to invoices'}
       </Button>
       <header className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">

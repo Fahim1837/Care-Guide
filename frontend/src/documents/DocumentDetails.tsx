@@ -1,4 +1,4 @@
-import { ArrowLeft, ChevronLeft, ChevronRight, Download, FileText, RotateCw } from 'lucide-react'
+import { ChevronLeft, ChevronRight, Download, FileText, RotateCw } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -407,7 +407,7 @@ export default function DocumentDetails() {
   return (
     <section ref={section} className={documentsPageClass}>
       <Button variant="ghost" nativeButton={false} role="link" render={<Link to={backParams.pathname + backParams.search} />}>
-        <ArrowLeft aria-hidden="true" /> Back to documents
+        <ChevronLeft aria-hidden="true" /> Back to documents
       </Button>
       <DetailContent key={documentId} id={documentId} back={back} />
     </section>

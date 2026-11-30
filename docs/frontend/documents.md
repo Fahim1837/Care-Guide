@@ -4,6 +4,8 @@
 
 Manage uploaded files, inspect extraction results, and open the associated invoices from the private workspace. The reference at `E:/Programming/Care Guilde/frontend/src/main.jsx` uses an overlay for details and inline invoice edits. This workspace provides a private detail URL and links to the Invoice section for invoice preview and editing. The [Documents API](../backend/documents.md) supplies the existing contract.
 
+The Documents register shares the responsive table used by [Invoices](../../frontend/src/invoices/Invoice.tsx). The `Care Guilde` reference also uses a native table. Here, opening a row carries the register URL to the document detail route so users can return to their results.
+
 ## Routes and API contract
 
 - At `/documents`, GET /api/documents/ with q, mode (keyword or semantic), kind, status, offset and limit returns count, results, status_counts and deletable_count. Active processing includes queued files. The register polls while the account has active documents.
@@ -20,6 +22,9 @@ The register and detail show loading, empty and retryable error states. File sel
 3. Detail shows extracted results, events and source text. Users can download the original and retry a failed upload.
 4. Users can confirm single, selected and filtered deletion. Active documents cannot be selected. Deletion job outcomes are shown and the register refreshes.
 5. The copied reference fixtures include ordinary files, a corrupt PDF, and the Cedar Logistics report book, and can be uploaded independently.
+6. The populated Documents register exposes native table headers for Document, Processing, Results, Added and Actions. Clicking row content opens document details. The selection checkbox and row links and actions continue to handle their own clicks.
+7. Row links display an arrow icon and have an accessible action name. The Actions menu offers Recover for failed documents and opens the document’s recovery details.
+8. The Back to documents link displays a left chevron and returns to the originating register URL.
 
 ## TODOs
 
@@ -30,8 +35,22 @@ The register and detail show loading, empty and retryable error states. File sel
 - [x] Implement typed services, polling hooks, private routes, upload form and views.
 - [x] Verify AC5 fixture checksums and exercise uploads through the stack.
 - [x] Run frontend checks and Nginx smoke verification.
+- [x] Test AC6 with native headers, row navigation and checkbox isolation. Rerun existing action, selection and return-focus tests.
+- [x] Extract the Invoice table and apply it to both registers.
+- [x] Run the full frontend suite, lint and build for the shared table.
+- [x] Test AC7 with the icon-only row link and the failed document’s Recover menu item. Run the frontend checks.
+- [x] Test AC8 in the filtered register round trip. Replace the back icon and rerun the frontend checks.
 
 ## Verification
+
+### Shared register table
+
+- Red. The AC6 test failed because the register rendered a `DIV` where the test expected a `TABLE`.
+- Green. The focused Documents and Invoices suites passed all 26 tests. The full frontend suite passed all 44 tests. ESLint, `tsc -b` and `vite build` passed. The commands ran directly via Node because pnpm was unavailable on PATH. Vite reported its existing bundle size warning.
+- Responsive styles were compiled in the production build. Headless Chrome exited before rendering in the workspace sandbox, so browser verification remains outstanding.
+- AC7 Red. The row link still displayed the Open label.
+- AC7 Green. The full frontend suite passed all 45 tests. ESLint, `tsc -b` and `vite build` passed with the existing bundle size warning.
+- AC8 failed at the missing chevron before implementation. After replacement, all 45 tests, ESLint, TypeScript and Vite build passed. Vite reported the existing bundle size warning.
 
 ### Documents guide implementation
 

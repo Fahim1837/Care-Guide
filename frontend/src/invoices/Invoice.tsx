@@ -5,6 +5,7 @@ import { Button } from '@/components/ui/button'
 import DeleteConfirmation from '@/components/ui/delete-confirmation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
+import { RegisterRow, RegisterSelectionCell, RegisterTable, registerCellClass as cell } from '@/components/ui/register-table'
 import { invoiceEditPath, invoicePreviewPath, routes } from '@/lib/routes'
 import { invoiceError, type InvoiceDeletion, type InvoiceSummary } from './invoicesServices'
 import { useDeleteInvoices, useDownloadInvoice, useInvoices } from './useInvoices'
@@ -12,7 +13,16 @@ import { formatInvoiceDate, formatInvoiceTotal, invoiceName, invoicePageClass, i
 
 const pageSize = 25
 const maxOffset = 100_000
-const cell = 'min-w-0 wrap-anywhere xl:px-3 xl:py-3.5'
+const columns = [
+  { label: 'Invoice', className: 'xl:w-[19%]' },
+  { label: 'Supplier' },
+  { label: 'Customer' },
+  { label: 'Source', className: 'xl:w-[16%]' },
+  { label: 'Issue date', className: 'xl:w-[12%]' },
+  { label: 'Review', className: 'xl:w-[15%]' },
+  { label: 'Total', className: 'text-right xl:w-[13%]' },
+  { label: 'Actions', className: 'xl:w-12', screenReaderOnly: true },
+]
 
 function InvoiceActions({ invoice, search, onDelete }: { invoice: InvoiceSummary; search: string; onDelete: () => void }) {
   const navigate = useNavigate()
@@ -160,97 +170,69 @@ export default function Invoice() {
           </div>
         )}
         {invoices.isSuccess && page.length > 0 && (
-          <div className="border-t">
-            <table role="table" className="w-full text-left text-sm max-xl:block xl:table-fixed">
-              <caption className="sr-only">Invoice register</caption>
-              <thead role="rowgroup" className="bg-muted/60 text-sm text-foreground max-xl:block [&_th]:font-bold">
-                <tr>
-                  <th scope="col" className="w-11 p-2.5">
-                    <input type="checkbox" aria-label="Select all invoices on this page" checked={allSelected}
-                      ref={(element) => { if (element) element.indeterminate = !allSelected && selectedIds.length > 0 }}
-                      className="size-5 accent-primary"
-                      onChange={(event) => setSelection(event.target.checked ? page.map(({ id }) => id) : [])} />
-                  </th>
-                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[19%]'}>Invoice</th>
-                  <th scope="col" className={cell + ' max-xl:sr-only'}>Supplier</th>
-                  <th scope="col" className={cell + ' max-xl:sr-only'}>Customer</th>
-                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[16%]'}>Source</th>
-                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[12%]'}>Issue date</th>
-                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[15%]'}>Review</th>
-                  <th scope="col" className={cell + ' text-right max-xl:sr-only xl:w-[13%]'}>Total</th>
-                  <th scope="col" className="w-12 max-xl:sr-only"><span className="sr-only">Actions</span></th>
-                  <td className="text-xs text-muted-foreground xl:hidden" aria-hidden="true">Select all on this page</td>
-                </tr>
-              </thead>
-              <tbody role="rowgroup" className="divide-y max-xl:block">
-                {page.map((invoice) => {
-                  const flagged = invoice.review || invoice.classification === 'excluded'
-                  const reasons = invoice.review_reasons ?? []
-                  const reviewLabel = [
-                    reasons.includes('classification') && 'Source section to classify',
-                    reasons.includes('mismatch') && 'Conflicting source values',
-                    reasons.includes('duplicate') && 'Duplicate source record',
-                    reasons.includes('validation') && invoice.issues[0],
-                  ].filter(Boolean).join(' · ')
-                  const edit = invoiceEditPath(invoice.id) + location.search
-                  const target = flagged ? edit : invoicePreviewPath(invoice.id) + location.search
-                  const source = invoiceSourcePath(invoice)
-                  return (
-                  <tr role="row" key={invoice.id} className="cursor-pointer align-middle transition-colors hover:bg-muted/40 max-xl:grid max-xl:grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,0.85fr)_2.25rem] max-xl:items-start max-xl:gap-x-2 max-xl:gap-y-2 max-xl:px-3 max-xl:py-3"
-                    onClick={(event) => {
-                      if (!(event.target as Element).closest('a, button, input, label')) void navigate(target)
-                    }}>
-                    <td role="cell" className="lg:px-2.5">
-                      <label className="flex h-8 cursor-pointer items-center">
-                      <input type="checkbox" aria-label={`Select ${invoiceName(invoice)}`} checked={selection.includes(invoice.id)}
-                        className="size-5 accent-primary"
-                        onChange={(event) => setSelection(event.target.checked
-                          ? [...selection, invoice.id] : selection.filter((id) => id !== invoice.id))} />
-                      </label>
-                    </td>
-                    <th scope="row" role="rowheader" className={cell + ' max-xl:pt-1.5'}>
-                      <Link to={target} className="font-semibold text-primary hover:underline">{invoiceName(invoice)}</Link>
-                      {invoice.name && invoice.data.invoice_number && invoice.name !== invoice.data.invoice_number && (
-                        <span className="block text-xs font-normal text-muted-foreground">{invoice.name}</span>
-                      )}
-                      {invoice.purchase_order && <span className="block text-xs font-normal text-muted-foreground">PO {invoice.purchase_order}</span>}
-                    </th>
-                    <td role="cell" className={cell + ' max-xl:col-start-2 max-xl:row-start-2'}>
-                      <span className="block text-xs text-muted-foreground xl:hidden">Supplier</span>{invoice.data.supplier || missingValue}
-                    </td>
-                    <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-2'}>
-                      <span className="block text-xs text-muted-foreground xl:hidden">Customer</span>{invoice.data.customer || missingValue}
-                    </td>
-                    <td role="cell" className={cell + ' text-xs max-xl:col-span-3 max-xl:col-start-2 max-xl:row-start-4'}>
-                      {source ? <Link to={source} className="text-primary hover:underline">
-                        <span className="block font-medium">{invoice.document_name || 'Source document'}</span>
-                        {invoice.source_location?.label && <span className="text-muted-foreground">{invoice.source_location.label}</span>}
-                      </Link> : <span className="text-muted-foreground">Manual entry</span>}
-                    </td>
-                    <td role="cell" className={cell + ' text-muted-foreground max-xl:col-start-2 max-xl:row-start-3'}>{formatInvoiceDate(invoice.data.invoice_date)}</td>
-                    <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-3'}>
-                      {flagged ? <div className="space-y-1">
-                        <Link to={edit} className="inline-flex min-h-8 items-center rounded-md bg-amber-100 px-2 font-semibold text-amber-950 hover:underline dark:bg-amber-900/50 dark:text-amber-200">Review</Link>
-                        <p className="text-xs text-muted-foreground">
-                          {invoice.classification === 'excluded' ? 'Excluded source section' : reviewLabel || invoice.issues[0] || 'Needs review'}
-                        </p>
-                      </div> : <span className="text-xs text-muted-foreground">No issues flagged</span>}
-                    </td>
-                    <td role="cell" className={cell + ' text-right font-semibold tabular-nums max-xl:col-start-3 max-xl:row-start-1 max-xl:pt-1.5'}>
-                      {formatInvoiceTotal(invoice.data)}
-                    </td>
-                    <td role="cell" className="max-xl:col-start-4 max-xl:row-start-1 xl:pr-1">
-                      <InvoiceActions invoice={invoice} search={location.search} onDelete={() => {
-                        deletion.reset()
-                        setConfirmation({ request: { id: invoice.id }, label: `Delete ${invoiceName(invoice)}?` })
-                      }} />
-                    </td>
-                  </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-          </div>
+          <RegisterTable caption="Invoice register" columns={columns} selection={{
+            'aria-label': 'Select all invoices on this page', checked: allSelected,
+            indeterminate: !allSelected && selectedIds.length > 0,
+            onChange: (event) => setSelection(event.target.checked ? page.map(({ id }) => id) : []),
+          }}>
+            {page.map((invoice) => {
+              const flagged = invoice.review || invoice.classification === 'excluded'
+              const reasons = invoice.review_reasons ?? []
+              const reviewLabel = [
+                reasons.includes('classification') && 'Source section to classify',
+                reasons.includes('mismatch') && 'Conflicting source values',
+                reasons.includes('duplicate') && 'Duplicate source record',
+                reasons.includes('validation') && invoice.issues[0],
+              ].filter(Boolean).join(' · ')
+              const edit = invoiceEditPath(invoice.id) + location.search
+              const target = flagged ? edit : invoicePreviewPath(invoice.id) + location.search
+              const source = invoiceSourcePath(invoice)
+              return (
+              <RegisterRow key={invoice.id} onOpen={() => void navigate(target)}>
+                <RegisterSelectionCell aria-label={`Select ${invoiceName(invoice)}`} checked={selection.includes(invoice.id)}
+                    onChange={(event) => setSelection(event.target.checked
+                      ? [...selection, invoice.id] : selection.filter((id) => id !== invoice.id))} />
+                <th scope="row" role="rowheader" className={cell + ' max-xl:pt-1.5'}>
+                  <Link to={target} className="font-semibold text-primary hover:underline">{invoiceName(invoice)}</Link>
+                  {invoice.name && invoice.data.invoice_number && invoice.name !== invoice.data.invoice_number && (
+                    <span className="block text-xs font-normal text-muted-foreground">{invoice.name}</span>
+                  )}
+                  {invoice.purchase_order && <span className="block text-xs font-normal text-muted-foreground">PO {invoice.purchase_order}</span>}
+                </th>
+                <td role="cell" className={cell + ' max-xl:col-start-2 max-xl:row-start-2'}>
+                  <span className="block text-xs text-muted-foreground xl:hidden">Supplier</span>{invoice.data.supplier || missingValue}
+                </td>
+                <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-2'}>
+                  <span className="block text-xs text-muted-foreground xl:hidden">Customer</span>{invoice.data.customer || missingValue}
+                </td>
+                <td role="cell" className={cell + ' text-xs max-xl:col-span-3 max-xl:col-start-2 max-xl:row-start-4'}>
+                  {source ? <Link to={source} className="text-primary hover:underline">
+                    <span className="block font-medium">{invoice.document_name || 'Source document'}</span>
+                    {invoice.source_location?.label && <span className="text-muted-foreground">{invoice.source_location.label}</span>}
+                  </Link> : <span className="text-muted-foreground">Manual entry</span>}
+                </td>
+                <td role="cell" className={cell + ' text-muted-foreground max-xl:col-start-2 max-xl:row-start-3'}>{formatInvoiceDate(invoice.data.invoice_date)}</td>
+                <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-3'}>
+                  {flagged ? <div className="space-y-1">
+                    <Link to={edit} className="inline-flex min-h-8 items-center rounded-md bg-amber-100 px-2 font-semibold text-amber-950 hover:underline dark:bg-amber-900/50 dark:text-amber-200">Review</Link>
+                    <p className="text-xs text-muted-foreground">
+                      {invoice.classification === 'excluded' ? 'Excluded source section' : reviewLabel || invoice.issues[0] || 'Needs review'}
+                    </p>
+                  </div> : <span className="text-xs text-muted-foreground">No issues flagged</span>}
+                </td>
+                <td role="cell" className={cell + ' text-right font-semibold tabular-nums max-xl:col-start-3 max-xl:row-start-1 max-xl:pt-1.5'}>
+                  {formatInvoiceTotal(invoice.data)}
+                </td>
+                <td role="cell" className="max-xl:col-start-4 max-xl:row-start-1 xl:pr-1">
+                  <InvoiceActions invoice={invoice} search={location.search} onDelete={() => {
+                    deletion.reset()
+                    setConfirmation({ request: { id: invoice.id }, label: `Delete ${invoiceName(invoice)}?` })
+                  }} />
+                </td>
+              </RegisterRow>
+              )
+            })}
+          </RegisterTable>
         )}
         {invoices.isSuccess && (count > 0 || offset > 0) && (
           <div className="flex flex-wrap items-center justify-between gap-3 border-t px-4 py-3">
