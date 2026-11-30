@@ -56,6 +56,7 @@ INSTALLED_APPS = [
     'django.contrib.sessions',
     'django.contrib.messages',
     'django.contrib.staticfiles',
+    'corsheaders',
     'rest_framework',
     'authentication.apps.AuthenticationConfig',
     'documents.apps.DocumentsConfig',
@@ -80,10 +81,20 @@ SIMPLE_JWT = {
 PUBLIC_APP_URL = environment.get("PUBLIC_APP_URL")
 if PUBLIC_APP_URL:
     PUBLIC_APP_URL = PUBLIC_APP_URL.rstrip("/")
+PUBLIC_API_URL = environment.get("DJANGO_PUBLIC_API_URL", "").rstrip("/")
+CORS_ALLOWED_ORIGINS = [PUBLIC_APP_URL] if not PRODUCTION and PUBLIC_APP_URL else []
+CORS_ALLOW_CREDENTIALS = not PRODUCTION
+CORS_URLS_REGEX = r"^/api/" if not PRODUCTION else r"(?!)"
 RECRUITER_PASSWORD = None if PRODUCTION else environment.get("RECRUITER_PASSWORD")
 GOOGLE_CLIENT_ID = environment.get("GOOGLE_CLIENT_ID")
 GOOGLE_CLIENT_SECRET = environment.get("GOOGLE_CLIENT_SECRET")
 PASSWORD_RESET_TIMEOUT = 60 * 60
+
+OPENAI_API_KEY = environment.get("OPENAI_API_KEY", "")
+OPENAI_MODEL = environment.get("OPENAI_MODEL") or "gpt-4.1-mini"
+MEDIA_ROOT = Path(environment.get("DJANGO_MEDIA_ROOT") or (
+    "/data/uploads" if PRODUCTION else BASE_DIR / "media"
+))
 
 CELERY_BROKER_URL = environment.get("CELERY_BROKER_URL")
 CELERY_TASK_IGNORE_RESULT = True
@@ -92,6 +103,7 @@ CELERY_TASK_PUBLISH_RETRY = False
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',
+    'corsheaders.middleware.CorsMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
     'django.middleware.csrf.CsrfViewMiddleware',
@@ -126,7 +138,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.uuid7.sqlite3',
+        'NAME': environment.get("DJANGO_DATABASE_PATH") or BASE_DIR / "db.uuid7.sqlite3",
     }
 }
 

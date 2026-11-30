@@ -1,3 +1,57 @@
+from django.conf import settings
 from django.db import models
 
-# Create your models here.
+from config.models import BaseModel
+
+
+class Document(BaseModel):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    name = models.CharField(max_length=255)
+    file = models.FileField(upload_to="uploads/%Y/%m")
+    kind = models.CharField(max_length=8)
+    status = models.CharField(max_length=16, default="queued", db_index=True)
+    progress = models.PositiveSmallIntegerField(default=0)
+    attempt = models.PositiveIntegerField(default=1)
+    error = models.TextField(blank=True)
+
+    class Meta:
+        ordering = ["-created_at", "-id"]
+
+
+class Source(BaseModel):
+    document = models.ForeignKey(Document, related_name="sources", on_delete=models.CASCADE)
+    position = models.PositiveIntegerField()
+    label = models.CharField(max_length=200)
+    text = models.TextField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["document", "position"], name="unique_document_position")]
+
+
+class Invoice(BaseModel):
+    document = models.ForeignKey(Document, related_name="invoices", on_delete=models.CASCADE)
+    identity = models.CharField(max_length=512, blank=True, db_index=True)
+    source = models.CharField(max_length=250)
+    data = models.JSONField()
+    issues = models.JSONField(default=list)
+    review = models.BooleanField(default=False, db_index=True)
+    revision = models.PositiveIntegerField(default=1)
+    search_vector = models.JSONField(default=dict)
+
+
+class Event(BaseModel):
+    document = models.ForeignKey(Document, related_name="events", on_delete=models.CASCADE)
+    kind = models.CharField(max_length=24)
+    message = models.TextField(blank=True)
+    details = models.JSONField(default=dict)
+
+
+class DeletionJob(BaseModel):
+    owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
+    status = models.CharField(max_length=16, default="queued")
+    targets = models.JSONField()
+    files = models.JSONField(default=list)
+    deleted = models.PositiveIntegerField(default=0)
+    skipped = models.PositiveIntegerField(default=0)
+    cleanup_failures = models.PositiveIntegerField(default=0)
+    error = models.TextField(blank=True)

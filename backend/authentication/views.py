@@ -157,7 +157,7 @@ class GoogleViewSet(PublicAuthViewSet):
 
     @staticmethod
     def callback_url():
-        return settings.PUBLIC_APP_URL + reverse("auth-google-callback")
+        return (settings.PUBLIC_API_URL or settings.PUBLIC_APP_URL) + reverse("auth-google-callback")
 
 
     @classmethod
@@ -283,7 +283,7 @@ class PasswordRecoveryViewSet(PublicAuthViewSet):
         payload.is_valid(raise_exception=True)
         form = PasswordResetForm(data=payload.validated_data)
         if form.is_valid():
-            origin = urlsplit(settings.PUBLIC_APP_URL)
+            origin = urlsplit(settings.PUBLIC_API_URL or settings.PUBLIC_APP_URL)
             try:
                 form.save(
                     domain_override=origin.netloc,

@@ -23,6 +23,7 @@ from .models import EmailVerification, GoogleIdentity
 
 @override_settings(
     PUBLIC_APP_URL="http://testserver",
+    PUBLIC_API_URL="",
     RECRUITER_PASSWORD="demo-test-password",
     GOOGLE_CLIENT_ID="test-client",
     GOOGLE_CLIENT_SECRET="test-secret",
@@ -205,3 +206,37 @@ class AuthenticationTests(APITestCase):
         user.first_name = user.last_name = ""
         user.save(update_fields=["first_name", "last_name"])
         self.assertEqual(self.client.get(path).data, {"display_name": "ada"})
+
+    @override_settings(
+        CORS_ALLOWED_ORIGINS=["http://localhost:3000"],
+        CORS_ALLOW_CREDENTIALS=True,
+        CORS_URLS_REGEX=r"^/api/",
+    )
+    def test_development_preflight_allows_only_frontend_origin(self):
+        path = reverse("auth-profile-me")
+        headers = {
+            "HTTP_ACCESS_CONTROL_REQUEST_METHOD": "GET",
+            "HTTP_ACCESS_CONTROL_REQUEST_HEADERS": "authorization,content-type",
+        }
+        origin = "http://localhost:3000"
+        response = self.client.options(path, secure=True, HTTP_ORIGIN=origin, **headers)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response["Access-Control-Allow-Origin"], origin)
+        self.assertEqual(response["Access-Control-Allow-Credentials"], "true")
+        self.assertIn("authorization", response["Access-Control-Allow-Headers"])
+        self.assertIn("content-type", response["Access-Control-Allow-Headers"])
+        denied = self.client.options(path, secure=True, HTTP_ORIGIN="https://unrelated.example", **headers)
+        self.assertNotIn("Access-Control-Allow-Origin", denied)
+
+    @override_settings(PUBLIC_API_URL="http://localhost:8001")
+    def test_browser_auth_links_use_the_public_api_origin(self):
+        response = self.client.get(reverse("auth-google-start"), secure=True)
+        query = parse_qs(urlsplit(response.url).query)
+        self.assertEqual(query["redirect_uri"], ["http://localhost:8001" + reverse("auth-google-callback")])
+
+        get_user_model().objects.create_user("ada", "ada@example.com", "old-password")
+        response = self.client.post(
+            reverse("auth-recovery-forgot-password"), {"email": "ada@example.com"}, format="json", secure=True,
+        )
+        self.assertEqual(response.status_code, 200)
+        self.assertIn("http://localhost:8001/api/auth/reset-password/", mail.outbox[-1].body)
