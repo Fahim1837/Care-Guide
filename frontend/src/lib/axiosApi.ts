@@ -23,7 +23,7 @@ const client = axios.create({
 })
 
 type ApiPath = `/api/${string}`
-type ApiRequest = Pick<AxiosRequestConfig, 'method' | 'data' | 'params' | 'signal' | 'adapter'> & {
+type ApiRequest = Pick<AxiosRequestConfig, 'method' | 'data' | 'params' | 'signal' | 'adapter' | 'responseType'> & {
   url: ApiPath
   access?: 'public' | 'private'
 }
