@@ -7,6 +7,8 @@ import Register from '@/authentication/Register'
 import VerifyEmail from '@/authentication/VerifyEmail'
 import Documents from '@/documents/Documents'
 import Invoice from '@/invoices/Invoice'
+import InvoiceEditor from '@/invoices/InvoiceEditor'
+import InvoicePreview from '@/invoices/InvoicePreview'
 import PrivateLayout from '@/workspace/PrivateLayout'
 
 export const routes = {
@@ -17,8 +19,14 @@ export const routes = {
   forgotPassword: '/forgot-password',
   documents: '/documents',
   invoices: '/invoices',
+  invoiceNew: '/invoices/new',
+  invoiceEdit: '/invoices/:invoiceId/edit',
+  invoicePreview: '/invoices/:invoiceId/preview',
   fallback: '*',
 } as const
+
+export const invoiceEditPath = (id: string) => routes.invoiceEdit.replace(':invoiceId', encodeURIComponent(id))
+export const invoicePreviewPath = (id: string) => routes.invoicePreview.replace(':invoiceId', encodeURIComponent(id))
 
 export const authEndpoints = {
   login: '/api/auth/login/',
@@ -57,6 +65,9 @@ export function createAppRouter() {
         children: [
           { path: routes.documents, Component: Documents },
           { path: routes.invoices, Component: Invoice },
+          { path: routes.invoiceNew, Component: InvoiceEditor },
+          { path: routes.invoiceEdit, Component: InvoiceEditor },
+          { path: routes.invoicePreview, Component: InvoicePreview },
         ],
       },
       { path: routes.fallback, Component: NotFound },

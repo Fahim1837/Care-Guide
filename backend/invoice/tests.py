@@ -1,3 +1,145 @@
-from django.test import TestCase
+import pymupdf
+from django.contrib.auth import get_user_model
+from django.urls import reverse
+from rest_framework.test import APITestCase
 
-# Create your tests here.
+from documents.models import Document, Invoice
+
+
+class InvoiceAPITests(APITestCase):
+    def setUp(self):
+        self.client.defaults["HTTP_X_FORWARDED_PROTO"] = "https"
+        self.owner = get_user_model().objects.create_user(username="invoice-owner")
+        self.other = get_user_model().objects.create_user(username="other-invoice-owner")
+        self.source = Document.objects.create(owner=self.owner, name="proof.xlsx", kind="xlsx", status="completed")
+        self.foreign_source = Document.objects.create(owner=self.other, name="foreign.xlsx", kind="xlsx")
+
+    def route(self, name="list", key=None):
+        return reverse(f"invoices-{name}", args=[key] if key else None)
+
+    def create(self, **fields):
+        return self.client.post(self.route(), {
+            "data": {"invoice_number": "INV-123", "supplier": "Example Ltd", "total": "25.00"},
+            **fields,
+        }, format="json")
+
+    def test_register_search_and_ownership(self):
+        self.assertEqual(self.client.get(self.route()).status_code, 401)
+        self.client.force_authenticate(self.owner)
+        linked = self.create(name="Linked", document_id=str(self.source.pk))
+        self.assertEqual(linked.status_code, 201)
+        self.assertEqual(self.create(name="Manual").status_code, 201)
+        self.assertEqual(self.client.get(self.route(), {"q": "proof"}).data["count"], 1)
+        page = self.client.get(self.route(), {"limit": 1, "offset": 1}).data
+        self.assertEqual(page["count"], 2)
+        self.assertEqual(page["results"][0]["id"], linked.data["id"])
+        self.assertEqual(self.client.get(self.route(), {"limit": 0}).status_code, 400)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.get(self.route()).data["count"], 0)
+        for name in ("detail", "preview", "download"):
+            self.assertEqual(self.client.get(self.route(name, linked.data["id"])).status_code, 404)
+        self.assertEqual(self.client.delete(self.route("detail", linked.data["id"])).status_code, 404)
+
+    def test_create_validates_fields_and_source_ownership(self):
+        self.client.force_authenticate(self.owner)
+        self.assertEqual(self.create(document_id=str(self.foreign_source.pk)).status_code, 404)
+        self.assertEqual(self.create(data={"total": 5}).status_code, 400)
+        self.assertEqual(self.create(end_date="2026-02-31").status_code, 400)
+        self.assertEqual(Invoice.objects.count(), 0)
+        response = self.create(name="Manual")
+        self.assertEqual(response.status_code, 201)
+        self.assertIsNone(response.data["document_id"])
+        self.assertEqual(response.data["revision"], 1)
+        self.assertEqual(Invoice.objects.get().owner, self.owner)
+
+    def test_edit_requires_current_revision_and_delete_preserves_source(self):
+        self.client.force_authenticate(self.owner)
+        created = self.create(document_id=str(self.source.pk))
+        self.assertEqual(created.status_code, 201)
+        key = created.data["id"]
+        path = self.route("detail", key)
+        self.assertEqual(self.client.patch(path, {"name": "Missing revision"}, format="json").status_code, 400)
+        payload = {"revision": 1, "data": {"supplier": "Updated Ltd"}}
+        response = self.client.patch(path, payload, format="json")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data["revision"], 2)
+        self.assertEqual(response.data["data"]["invoice_number"], "INV-123")
+        self.assertEqual(response.data["data"]["supplier"], "Updated Ltd")
+        self.assertTrue(response.data["review"])
+        self.assertEqual(Invoice.objects.get(pk=key).identity, "updated ltd|inv-123")
+        self.assertEqual(self.source.events.get().kind, "corrected")
+        self.assertEqual(self.client.patch(path, payload, format="json").status_code, 409)
+        self.assertEqual(self.client.patch(path, {
+            "revision": 2, "document_id": str(self.foreign_source.pk),
+        }, format="json").status_code, 404)
+        self.assertEqual(Invoice.objects.get(pk=key).revision, 2)
+        self.assertEqual(self.client.delete(path).status_code, 204)
+        self.assertFalse(Invoice.objects.filter(pk=key).exists())
+        self.assertTrue(Document.objects.filter(pk=self.source.pk).exists())
+
+    def test_preview_and_download_render_saved_data_across_pages(self):
+        self.client.force_authenticate(self.owner)
+        created = self.create(data={
+            "invoice_number": "INV-123",
+            "supplier": "Example <Company>",
+            "total": "125.00",
+            "line_items": [{"description": f"Service row {index}"} for index in range(125)],
+        })
+        self.assertEqual(created.status_code, 201)
+        rendered_text = []
+        for name, disposition in (("preview", "inline"), ("download", "attachment")):
+            response = self.client.get(self.route(name, created.data["id"]), HTTP_ACCEPT="application/pdf")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Content-Type"], "application/pdf")
+            self.assertEqual(response["Content-Disposition"], f'{disposition}; filename="invoice-INV-123.pdf"')
+            self.assertIn("no-store", response["Cache-Control"])
+            with pymupdf.open(stream=response.content, filetype="pdf") as pdf:
+                self.assertGreater(pdf.page_count, 1)
+                text = "\n".join(page.get_text() for page in pdf)
+            self.assertIn("INV-123", text)
+            self.assertIn("Example <Company>", text)
+            self.assertIn("125.00", text)
+            self.assertIn("Service row 124", text)
+            self.assertIn("BILL TO", text)
+            self.assertIn("UNIT PRICE", text)
+            self.assertIn("AMOUNT", text)
+            rendered_text.append(text)
+        self.assertEqual(*rendered_text)
+
+    def test_pdf_preserves_long_values_in_narrow_columns(self):
+        self.client.force_authenticate(self.owner)
+        long_value = "W" * 496 + "ENDW"
+        created = self.create(data={
+            "supplier": long_value,
+            "total": long_value,
+            "line_items": [dict.fromkeys(("description", "quantity", "unit_price", "amount"), long_value)],
+        })
+        response = self.client.get(self.route("preview", created.data["id"]))
+        self.assertEqual(response.status_code, 200)
+        with pymupdf.open(stream=response.content, filetype="pdf") as pdf:
+            text = "".join(page.get_text() for page in pdf).replace("\n", "")
+            self.assertEqual(text.count("ENDW"), 6)
+            self.assertEqual(text.count("W"), 497 * 6)
+
+    def test_bulk_delete_is_atomic_and_preserves_source_documents(self):
+        bulk = self.route("bulk-delete")
+        self.assertEqual(self.client.post(bulk, {"ids": []}, format="json").status_code, 401)
+        self.client.force_authenticate(self.other)
+        foreign = self.create().data["id"]
+        self.client.force_authenticate(self.owner)
+        first = self.create(document_id=str(self.source.pk)).data["id"]
+        second = self.create().data["id"]
+        for ids in ([], [first, first], ["invalid"], [first] * 101):
+            with self.subTest(ids=ids[:2]):
+                response = self.client.post(bulk, {"ids": ids}, format="json")
+                self.assertEqual(response.status_code, 400)
+                self.assertIn("ids", response.data)
+        for inaccessible in (foreign, str(self.source.pk)):
+            response = self.client.post(bulk, {"ids": [first, inaccessible]}, format="json")
+            self.assertEqual(response.status_code, 404)
+            self.assertEqual(Invoice.objects.count(), 3)
+        response = self.client.post(bulk, {"ids": [first, second]}, format="json")
+        self.assertEqual(response.status_code, 204)
+        self.assertEqual(response.content, b"")
+        self.assertEqual([str(key) for key in Invoice.objects.values_list("pk", flat=True)], [foreign])
+        self.assertTrue(Document.objects.filter(pk=self.source.pk).exists())
