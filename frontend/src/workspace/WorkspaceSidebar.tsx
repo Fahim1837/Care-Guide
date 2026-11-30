@@ -1,5 +1,6 @@
-import { Files, FileText, Layers3, LogOut, UserRound, Monitor, Moon, Settings2, Sun } from 'lucide-react'
+import { Files, FileText, Layers3, LogOut, UserRound, Monitor, Moon, Palette, Sun } from 'lucide-react'
 import { useTheme } from 'next-themes'
+import { useEffect, useState } from 'react'
 import { NavLink } from 'react-router-dom'
 import { Avatar, AvatarFallback } from '@/components/ui/avatar'
 import {
@@ -11,11 +12,23 @@ import {
 } from '@/components/ui/sidebar'
 import { routes } from '@/lib/routes'
 
-const themes = [
+const appearances = [
   { value: 'light', label: 'Light', Icon: Sun },
   { value: 'dark', label: 'Dark', Icon: Moon },
   { value: 'system', label: 'System', Icon: Monitor },
 ]
+
+const colorThemes = ['Green', 'Blue', 'Grey', 'Orange']
+const colorThemeKey = 'care-guide.color-theme'
+
+function readColorTheme() {
+  try {
+    const stored = localStorage.getItem(colorThemeKey)
+    return colorThemes.find((label) => label.toLowerCase() === stored)?.toLowerCase() ?? 'green'
+  } catch {
+    return 'green'
+  }
+}
 
 function initials(displayName: string) {
   const words = displayName.trim().split(/\s+/)
@@ -32,6 +45,18 @@ export default function WorkspaceSidebar({ displayName, accountPending, onLogout
 }) {
   const { state, isMobile, setOpenMobile } = useSidebar()
   const { theme, setTheme } = useTheme()
+  const [colorTheme, setColorTheme] = useState(readColorTheme)
+  const AppearanceIcon = appearances.find(({ value }) => value === theme)?.Icon ?? Monitor
+
+  useEffect(() => {
+    document.documentElement.dataset.colorTheme = colorTheme
+    try {
+      localStorage.setItem(colorThemeKey, colorTheme)
+    } catch {
+      // The selected palette still applies when browser storage is unavailable.
+    }
+  }, [colorTheme])
+
   const accountLabel = displayName ?? (accountPending ? 'Loading account...' : 'Account unavailable')
   const expanded = state === 'expanded' || isMobile
   const navigation = [
@@ -74,14 +99,32 @@ export default function WorkspaceSidebar({ displayName, accountPending, onLogout
         <SidebarMenu>
           <SidebarMenuItem>
             <DropdownMenu>
-              <SidebarMenuButton render={<DropdownMenuTrigger />} aria-label="Theme settings" title="Theme settings">
-                <Settings2 aria-hidden="true" />
-                {expanded && <span>Theme settings</span>}
+              <SidebarMenuButton render={<DropdownMenuTrigger />} aria-label="Theme Settings" title="Theme Settings">
+                <Palette aria-hidden="true" />
+                {expanded && <span>Theme Settings</span>}
+              </SidebarMenuButton>
+              <DropdownMenuContent side="top" align="start">
+                <DropdownMenuRadioGroup value={colorTheme} onValueChange={setColorTheme}>
+                  {colorThemes.map((label) => (
+                    <DropdownMenuRadioItem key={label} value={label.toLowerCase()} closeOnClick>
+                      <span className="theme-swatch size-3 shrink-0 rounded-full" data-color-theme={label.toLowerCase()} aria-hidden="true" />
+                      {label}
+                    </DropdownMenuRadioItem>
+                  ))}
+                </DropdownMenuRadioGroup>
+              </DropdownMenuContent>
+            </DropdownMenu>
+          </SidebarMenuItem>
+          <SidebarMenuItem>
+            <DropdownMenu>
+              <SidebarMenuButton render={<DropdownMenuTrigger />} aria-label="Appearance" title="Appearance">
+                <AppearanceIcon aria-hidden="true" />
+                {expanded && <span>Appearance</span>}
               </SidebarMenuButton>
               <DropdownMenuContent side="top" align="start">
                 <DropdownMenuRadioGroup value={theme ?? 'system'} onValueChange={setTheme}>
-                  {themes.map(({ value, label, Icon }) => (
-                    <DropdownMenuRadioItem key={value} value={value}>
+                  {appearances.map(({ value, label, Icon }) => (
+                    <DropdownMenuRadioItem key={value} value={value} closeOnClick>
                       <Icon aria-hidden="true" />{label}
                     </DropdownMenuRadioItem>
                   ))}

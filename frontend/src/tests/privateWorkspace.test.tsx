@@ -1,4 +1,4 @@
-import { render, screen } from '@testing-library/react'
+import { render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -22,6 +22,7 @@ afterEach(() => {
   sessionStorage.clear()
   localStorage.clear()
   document.documentElement.classList.remove('dark', 'light')
+  delete document.documentElement.dataset.colorTheme
   history.replaceState(null, '', '/')
 })
 
@@ -51,13 +52,47 @@ it('shows the account, navigates, collapses, changes theme, and logs out', async
   expect(screen.getByRole('link', { name: 'Documents' })).toBeVisible()
   expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument()
 
-  await user.click(screen.getByRole('button', { name: 'Theme settings' }))
+  await user.click(screen.getByRole('button', { name: 'Appearance' }))
   await user.click(await screen.findByRole('menuitemradio', { name: 'Dark' }))
   expect(document.documentElement).toHaveClass('dark')
   expect(localStorage.getItem('theme')).toBe('dark')
   await user.click(screen.getByRole('button', { name: 'Log out' }))
   expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeVisible()
   expect(sessionStorage.getItem('care-guide.session-token')).toBeNull()
+})
+
+it('persists the selected palette independently of Light, Dark, and System', async () => {
+  vi.spyOn(api, 'axiosApi').mockResolvedValue({ display_name: 'Ada Lovelace' })
+  const user = userEvent.setup()
+  history.replaceState(null, '', '/invoices')
+  saveSession({ token: 'access-token' })
+  const view = renderApp()
+  await screen.findByText('Ada Lovelace')
+
+  await user.click(screen.getByRole('button', { name: 'Theme Settings' }))
+  for (const color of ['Green', 'Blue', 'Grey', 'Orange']) {
+    expect(await screen.findByRole('menuitemradio', { name: color })).toBeVisible()
+  }
+  await user.click(screen.getByRole('menuitemradio', { name: 'Blue' }))
+  expect(document.documentElement).toHaveAttribute('data-color-theme', 'blue')
+
+  const appearance = screen.getByRole('button', { name: 'Appearance' })
+  for (const mode of ['Light', 'Dark', 'System', 'Dark']) {
+    await waitFor(() => expect(screen.queryByRole('menu', { hidden: true })).not.toBeInTheDocument())
+    await user.click(appearance)
+    await user.click(await screen.findByRole('menuitemradio', { name: mode }))
+    expect(localStorage.getItem('theme')).toBe(mode.toLowerCase())
+    expect(document.documentElement).toHaveAttribute('data-color-theme', 'blue')
+  }
+
+  view.unmount()
+  router.dispose()
+  document.documentElement.removeAttribute('data-color-theme')
+  document.documentElement.classList.remove('dark', 'light')
+  renderApp()
+  await screen.findByText('Ada Lovelace')
+  expect(document.documentElement).toHaveAttribute('data-color-theme', 'blue')
+  expect(document.documentElement).toHaveClass('dark')
 })
 
 it('retries a failed profile request', async () => {
@@ -67,7 +102,7 @@ it('retries a failed profile request', async () => {
   openWorkspace('access-token')
   expect(await screen.findByRole('alert')).toHaveTextContent('Unavailable')
   expect(screen.getByRole('navigation', { name: 'Workspace' })).toBeVisible()
-  expect(screen.getByRole('button', { name: 'Theme settings' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Theme Settings' })).toBeVisible()
   expect(screen.getByText('Account unavailable')).toBeVisible()
   expect(screen.queryByText('Invoice', { exact: true })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Try again' }))
