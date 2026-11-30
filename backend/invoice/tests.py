@@ -26,13 +26,22 @@ class InvoiceAPITests(APITestCase):
     def test_register_search_and_ownership(self):
         self.assertEqual(self.client.get(self.route()).status_code, 401)
         self.client.force_authenticate(self.owner)
-        linked = self.create(name="Linked", document_id=str(self.source.pk))
+        linked = self.create(name="Linked", purchase_order="PO-17", document_id=str(self.source.pk),
+                             data={"customer": "Northline Care"})
         self.assertEqual(linked.status_code, 201)
         self.assertEqual(self.create(name="Manual").status_code, 201)
         self.assertEqual(self.client.get(self.route(), {"q": "proof"}).data["count"], 1)
         page = self.client.get(self.route(), {"limit": 1, "offset": 1}).data
         self.assertEqual(page["count"], 2)
         self.assertEqual(page["results"][0]["id"], linked.data["id"])
+        self.assertEqual(page["results"][0]["data"]["customer"], "Northline Care")
+        self.assertEqual(page["results"][0]["purchase_order"], "PO-17")
+        self.assertIn("supplier", page["results"][0]["data"])
+        self.assertEqual((page["total_count"], page["review_count"]), (2, 2))
+        Invoice.objects.filter(pk=linked.data["id"]).update(review=False)
+        review_page = self.client.get(self.route(), {"q": "proof", "review": "true"}).data
+        self.assertEqual((review_page["count"], review_page["total_count"], review_page["review_count"]), (0, 2, 1))
+        self.assertEqual(self.client.get(self.route(), {"review": "invalid"}).status_code, 400)
         self.assertEqual(self.client.get(self.route(), {"limit": 0}).status_code, 400)
         self.client.force_authenticate(self.other)
         self.assertEqual(self.client.get(self.route()).data["count"], 0)

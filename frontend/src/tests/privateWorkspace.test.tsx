@@ -1,4 +1,4 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { AxiosError } from 'axios'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -44,11 +44,17 @@ it('shows the account, navigates, collapses, changes theme, and logs out', async
   openWorkspace('access-token')
 
   expect(await screen.findByText('Ada Lovelace')).toBeVisible()
+  const main = screen.getByRole('main')
+  expect(within(main).getByRole('heading', { name: 'Invoices' })).toBeVisible()
+  expect(main.querySelector(':scope > header')).toBeNull()
   expect(screen.getByText('AL')).toBeVisible()
   expect(screen.getByRole('link', { name: 'Invoices' })).toHaveAttribute('aria-current', 'page')
   await user.click(screen.getByRole('link', { name: 'Documents' }))
   expect(location.pathname).toBe('/documents')
-  await user.click(screen.getByRole('button', { name: 'Toggle sidebar' }))
+  const toggle = screen.getByRole('button', { name: 'Toggle sidebar' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(screen.getByRole('link', { name: 'Documents' })).toBeVisible()
   expect(screen.queryByText('Ada Lovelace')).not.toBeInTheDocument()
 

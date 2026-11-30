@@ -8,7 +8,7 @@ import {
 } from '@/components/ui/dropdown-menu'
 import {
   Sidebar, SidebarContent, SidebarFooter, SidebarGroup, SidebarGroupLabel, SidebarHeader,
-  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, useSidebar,
+  SidebarMenu, SidebarMenuButton, SidebarMenuItem, SidebarSeparator, SidebarTrigger, useSidebar,
 } from '@/components/ui/sidebar'
 import { routes } from '@/lib/routes'
 
@@ -67,11 +67,19 @@ export default function WorkspaceSidebar({ displayName, accountPending, onLogout
   return (
     <Sidebar collapsible="icon">
       <SidebarHeader className="pt-4">
-        <div className="flex h-10 items-center gap-2 overflow-hidden">
-          <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
-            <Layers3 className="size-4" aria-hidden="true" />
-          </div>
-          {expanded && <span className="whitespace-nowrap text-sm font-semibold">Ledger Intake</span>}
+        <div className="flex h-10 items-center gap-2">
+          {expanded && (
+            <>
+              <div className="grid size-8 shrink-0 place-items-center rounded-lg bg-sidebar-primary text-sidebar-primary-foreground">
+                <Layers3 className="size-4" aria-hidden="true" />
+              </div>
+              <span className="min-w-0 flex-1 truncate text-sm font-semibold">Ledger Intake</span>
+            </>
+          )}
+          {!isMobile && (
+            <SidebarTrigger aria-label="Toggle sidebar" aria-expanded={expanded}
+              className="mx-auto text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground" />
+          )}
         </div>
       </SidebarHeader>
       <SidebarContent>

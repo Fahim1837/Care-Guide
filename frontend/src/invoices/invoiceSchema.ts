@@ -4,7 +4,7 @@ export const detailFields = {
   invoice_number: 'Invoice number',
   invoice_date: 'Issue date',
   supplier: 'Supplier',
-  customer: 'Customer',
+  customer: 'Customer name',
   currency: 'Currency',
 } as const
 
@@ -21,6 +21,7 @@ function text(max: number) {
 }
 
 const dataText = text(500)
+export const issueDate = z.iso.date({ error: 'Enter a valid issue date.' })
 
 export const invoiceSchema = z.object({
   name: text(255),
@@ -29,7 +30,7 @@ export const invoiceSchema = z.object({
   document_id: z.literal('').or(z.guid({ error: 'Select a valid source document.' })),
   data: z.object({
     invoice_number: dataText,
-    invoice_date: dataText,
+    invoice_date: z.literal('').or(issueDate),
     supplier: dataText,
     customer: dataText,
     currency: dataText,

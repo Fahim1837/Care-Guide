@@ -54,7 +54,7 @@ jobs:
           docker compose pull redis
           docker compose up -d --pull never --wait --wait-timeout 90
           missing_id=00000000-0000-0000-0000-000000000000
-          for route in / /login /register /verify-email /forgot-password /documents /invoices /invoices/new \
+          for route in / /login /register /verify-email /forgot-password /documents "/documents/$missing_id" /invoices /invoices/new \
             "/invoices/$missing_id/edit" "/invoices/$missing_id/preview" /admin/login/ /static/admin/css/base.css; do
             status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
               --header 'X-Forwarded-Proto: https' --output /dev/null --write-out '%{http_code}' \

@@ -11,10 +11,13 @@ The browser router is defined in `frontend/src/lib/routes.ts`, with theme settin
 ## Acceptance criteria
 
 1. Direct visits to private routes without a valid session end at sign-in.
-2. An authenticated account sees active navigation, its display name and round initials, and can switch routes and collapse the desktop sidebar to icons using a toggle centered on the divider. On mobile the toggle opens a drawer, which closes when a link is selected.
+2. An authenticated account sees active navigation, its display name and round initials, and can switch routes and collapse the desktop sidebar to icons using its header toggle. On mobile the toggle opens a drawer, which closes when a link is selected.
 3. Theme Settings offers Green, Blue, Grey, and Orange from the reference project. Changing the palette recolors the workspace and persists across reloads.
 4. A temporary profile failure shows a retry and renders the workspace after recovery.
 5. Appearance offers Light, Dark, and System. The selected mode persists independently of the palette. Logout returns to sign-in and clears the session.
+6. The main pane fills the space next to the sidebar with compact gutters and begins at the page title on desktop. There is no empty top bar or divider.
+7. Document filters and invoice source selection expose keyboard-operable themed React Select controls.
+8. Workspace navigation, document status changes, and both deletion dialogs use brief transitions, with motion disabled when the user prefers reduced motion.
 
 ## TODOs
 
@@ -23,6 +26,11 @@ The browser router is defined in `frontend/src/lib/routes.ts`, with theme settin
 - [x] Run frontend checks and verify private deep links through Nginx.
 - [x] Run the sidebar preference tests for criteria 3 and 5 before implementing the separate controls.
 - [x] Apply the reference palettes and verify frontend tests, lint, and build.
+- [x] Verify the main pane and toggle (AC2, AC6) in the workspace test.
+- [x] Verify keyboard selection and dialogs (AC7, AC8) in the Documents and Invoices tests.
+- [x] Check layout and motion in a browser and run frontend checks.
+
+The layout refinement uses the local `main.jsx` and the reference stylesheet for its side rail, compact full-width content, document filter controls, and dialog motion. The sidebar continues to house account and appearance controls.
 
 ## Verification
 
@@ -32,6 +40,8 @@ The browser router is defined in `frontend/src/lib/routes.ts`, with theme settin
 
 - Follow-up. The sidebar regression failed before the fix and passed afterward. All 13 frontend tests, lint, and build passed. With InvoiceHub on port 8000, Chromium signed in through Vite on port 3000 using Care Guide Django on port 8001 and verified the sidebar and account name.
 - Sidebar preferences. The regression tests first failed because the palette menu and the separate Appearance control were missing. After implementation, all 16 frontend tests, lint, and build passed. Vite reported a JavaScript chunk above 500 kB.
+- Layout refinement Red. The main-pane test found the empty header, and keyboard selection did not update the document search mode.
+- Layout refinement Green. Frozen-lockfile installation, all 32 frontend tests, lint, and build passed. Chromium verified desktop spacing at 1690 pixels, mobile drawer navigation, keyboard dropdown selection, document status switching, delete dialog motion, and reduced motion. Vite reported a JavaScript chunk above 500 kB.
 
 ## Local development
 

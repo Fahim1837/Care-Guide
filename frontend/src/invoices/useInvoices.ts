@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { listDocuments } from '@/documents/documentsServices'
 import {
   deleteInvoices, downloadInvoicePdf, getInvoice, getInvoicePdf, listInvoices, saveInvoice,
-  type InvoiceFilters,
+  type InvoiceFilters, type InvoiceRecord,
 } from './invoicesServices'
 import type { InvoiceFormValues } from './invoiceSchema'
 
@@ -30,7 +30,7 @@ export function useInvoicePreview(id: string) {
   })
 }
 
-export function useSaveInvoice(invoice?: { id: string; revision: number }) {
+export function useSaveInvoice(invoice?: InvoiceRecord) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (values: InvoiceFormValues) => saveInvoice(values, invoice),

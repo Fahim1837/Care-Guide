@@ -11,19 +11,26 @@ import { Input } from '@/components/ui/input'
 import { isAxiosError } from '@/lib/axiosApi'
 import { routes } from '@/lib/routes'
 import {
-  blankLine, detailFields, invoiceSchema, lineFields, maxLineItems, totalFields, type InvoiceFormValues,
+  blankLine, detailFields, invoiceSchema, issueDate, lineFields, maxLineItems, totalFields, type InvoiceFormValues,
 } from './invoiceSchema'
 import { invoiceError, type InvoiceRecord } from './invoicesServices'
 import InvoiceSource from './InvoiceSource'
 import { useInvoice, useSaveInvoice } from './useInvoices'
 
 const linePageSize = 25
-const documentFields = { name: 'Name', purchase_order: 'Purchase order', end_date: 'End date' } as const
+const dateFields = ['data.invoice_date', 'end_date']
 const detailKeys = Object.keys(detailFields) as (keyof typeof detailFields)[]
 const totalKeys = Object.keys(totalFields) as (keyof typeof totalFields)[]
 const lineKeys = Object.keys(lineFields) as (keyof typeof lineFields)[]
+const lineHeadings = {
+  description: 'px-4',
+  quantity: 'w-20 px-2 text-right',
+  unit_price: 'w-28 px-2 text-right',
+  amount: 'w-32 px-2 text-right',
+}
 
 function initialValues(invoice?: InvoiceRecord): InvoiceFormValues {
+  const parsed = issueDate.safeParse(invoice?.data.invoice_date)
   return {
     name: invoice?.name ?? '',
     purchase_order: invoice?.purchase_order ?? '',
@@ -31,7 +38,7 @@ function initialValues(invoice?: InvoiceRecord): InvoiceFormValues {
     document_id: invoice?.document_id ?? '',
     data: {
       invoice_number: invoice?.data.invoice_number ?? '',
-      invoice_date: invoice?.data.invoice_date ?? '',
+      invoice_date: parsed.success ? parsed.data : '',
       supplier: invoice?.data.supplier ?? '',
       customer: invoice?.data.customer ?? '',
       currency: invoice?.data.currency ?? '',
@@ -56,19 +63,24 @@ function serverFieldError(error: unknown, path: string) {
   return Array.isArray(value) ? value.find((item): item is string => typeof item === 'string') : undefined
 }
 
-function InvoiceInput({ form, name, label, type = 'text' }: {
+function InvoiceInput({ form, name, label, hideLabel = false, numeric = false, prominent = false, description }: {
   form: UseFormReturn<InvoiceFormValues>
   name: FieldPath<InvoiceFormValues>
   label: string
-  type?: 'text' | 'date'
+  hideLabel?: boolean
+  numeric?: boolean
+  prominent?: boolean
+  description?: string
 }) {
   const error = form.getFieldState(name, form.formState).error
   const id = `invoice-${name.replaceAll('.', '-')}`
   return (
     <Field data-invalid={Boolean(error) || undefined}>
-      <FieldLabel htmlFor={id}>{label}</FieldLabel>
-      <Input id={id} type={type} {...form.register(name)}
-        aria-invalid={Boolean(error) || undefined} aria-describedby={error ? id + '-error' : undefined} />
+      {!hideLabel && <FieldLabel htmlFor={id} className="text-sm font-bold">{label}</FieldLabel>}
+      <Input className={numeric ? (prominent ? 'text-right text-base font-bold tabular-nums md:text-base' : 'text-right tabular-nums') : undefined} id={id} type={dateFields.includes(name) ? 'date' : 'text'} {...form.register(name)}
+        aria-label={hideLabel ? label : undefined} inputMode={numeric ? 'decimal' : undefined}
+        aria-invalid={Boolean(error) || undefined} aria-describedby={error ? id + '-error' : description ? id + '-hint' : undefined} />
+      {description && <p id={id + '-hint'} className="break-words text-xs text-muted-foreground">{description}</p>}
       <FieldError id={id + '-error'} errors={[error]} />
     </Field>
   )
@@ -86,6 +98,8 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
   const lastPage = Math.max(0, Math.ceil(fields.length / linePageSize) - 1)
   const conflict = isAxiosError(save.error) && save.error.response?.status === 409
   const busy = save.isPending || reloading
+  const storedDate = original?.data.invoice_date
+  const legacyDate = storedDate && !issueDate.safeParse(storedDate).success ? storedDate : undefined
 
   async function reloadInvoice() {
     if (!reload || busy) return
@@ -138,66 +152,111 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
       const index = errors.data?.line_items?.findIndex?.(Boolean) ?? -1
       if (index >= 0) setLinePage(Math.floor(index / linePageSize))
     })}>
-      <fieldset disabled={busy} className="min-w-0 space-y-5 disabled:opacity-70">
-        <section className="space-y-5 rounded-xl border bg-card p-4 sm:p-6">
-          <h2 className="text-base font-semibold">Invoice details</h2>
-          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
-            {Object.entries(documentFields).map(([key, label]) => (
-              <InvoiceInput key={key} form={form} name={key as keyof typeof documentFields} label={label}
-                type={key === 'end_date' ? 'date' : 'text'} />
-            ))}
-            {detailKeys.map((key) => (
-              <InvoiceInput key={key} form={form} name={`data.${key}`} label={detailFields[key]} />
-            ))}
-          </div>
-          <InvoiceSource key={original?.revision} control={form.control} existingName={original?.document_name} />
-        </section>
-        <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-base font-semibold">Line items</h2>
-            <Button type="button" variant="outline" disabled={fields.length >= maxLineItems} onClick={() => {
-              setLinePage(Math.floor(fields.length / linePageSize))
-              append(blankLine, { shouldFocus: Math.floor(fields.length / linePageSize) === linePage })
-            }}>
-              <Plus aria-hidden="true" /> Add line item
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <h1 className="text-2xl font-semibold tracking-tight">{invoice ? 'Edit invoice' : 'Create invoice'}</h1>
+        <div className="flex flex-wrap justify-end gap-2">
+          <Button variant="outline" nativeButton={false} role="link" render={<Link to={routes.invoices} />}>Cancel</Button>
+          {conflict ? (
+            <Button type="button" disabled={busy} onClick={() => void reloadInvoice()}>
+              {reloading ? 'Reloading…' : 'Discard changes and reload'}
             </Button>
-          </div>
-          {fields.length === 0 && <p className="text-sm text-muted-foreground">No line items.</p>}
-          {fields.slice(lineOffset, lineOffset + linePageSize).map((item, index) => {
-            const position = lineOffset + index
-            return (
-              <div key={item.id} className="grid items-start gap-3 rounded-lg border p-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_1fr_1fr_auto]">
-                {lineKeys.map((key) => (
-                  <InvoiceInput key={key} form={form} name={`data.line_items.${position}.${key}`}
-                    label={`${lineFields[key]} ${position + 1}`} />
-                ))}
-                <Button type="button" variant="ghost" size="icon" className="self-end"
-                  aria-label={`Remove line item ${position + 1}`} onClick={() => {
-                    remove(position)
-                    setLinePage(Math.min(linePage, Math.max(0, Math.ceil((fields.length - 1) / linePageSize) - 1)))
-                  }}>
-                  <Trash2 aria-hidden="true" />
-                </Button>
-              </div>
-            )
-          })}
-          {lastPage > 0 && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Button type="button" variant="outline" disabled={linePage === 0}
-                onClick={() => setLinePage(linePage - 1)}>Previous items</Button>
-              <Button type="button" variant="outline" disabled={linePage === lastPage}
-                onClick={() => setLinePage(linePage + 1)}>Next items</Button>
-              <span className="ml-1 text-sm text-muted-foreground">Page {linePage + 1} of {lastPage + 1}</span>
-            </div>
+          ) : (
+            <Button type="submit" disabled={busy}>{save.isPending ? 'Saving…' : 'Save invoice'}</Button>
           )}
-          <FieldError errors={[form.formState.errors.data?.line_items?.root]} />
-        </section>
-        <section className="space-y-4 rounded-xl border bg-card p-4 sm:p-6">
-          <h2 className="text-base font-semibold">Totals</h2>
-          <div className="grid gap-4 sm:grid-cols-3">
-            {totalKeys.map((key) => (
-              <InvoiceInput key={key} form={form} name={`data.${key}`} label={totalFields[key]} />
-            ))}
+        </div>
+      </div>
+      <FieldError errors={[form.formState.errors.root]} />
+      <div className="max-w-xs"><InvoiceInput form={form} name="name" label="Internal name (optional)" /></div>
+      <fieldset disabled={busy} className="min-w-0 space-y-5 disabled:opacity-70">
+        <section aria-label="Invoice sheet" className="overflow-hidden rounded-xl border bg-card">
+          <div className="border-b bg-muted/30 px-4 py-3 sm:px-6">
+            <InvoiceSource key={original?.revision} control={form.control} existingName={original?.document_name} disabled={busy} />
+          </div>
+          <div className="grid gap-6 px-4 py-5 sm:px-6 md:grid-cols-[minmax(0,1fr)_minmax(0,24rem)] md:gap-10">
+            <div className="min-w-0 space-y-3">
+              <InvoiceInput form={form} name="data.supplier" label={detailFields.supplier} />
+              <InvoiceInput form={form} name="data.customer" label={detailFields.customer} />
+            </div>
+            <div className="min-w-0 space-y-3">
+              <InvoiceInput form={form} name="data.invoice_number" label={detailFields.invoice_number} />
+              <div className="grid gap-3 sm:grid-cols-2">
+                <InvoiceInput form={form} name="data.invoice_date" label={detailFields.invoice_date}
+                  description={legacyDate ? `Saved issue date: ${legacyDate}` : undefined} />
+                <InvoiceInput form={form} name="end_date" label="End date" />
+              </div>
+              <div className="grid grid-cols-[minmax(0,1fr)_6rem] gap-3">
+                <InvoiceInput form={form} name="purchase_order" label="PO number" />
+                <InvoiceInput form={form} name="data.currency" label={detailFields.currency} />
+              </div>
+            </div>
+          </div>
+          <div className="min-w-0">
+            <div className="relative overflow-x-auto">
+              <table className="w-full min-w-[34rem] table-fixed border-t text-left text-sm">
+                <thead className="bg-muted/60">
+                  <tr>
+                    {lineKeys.map((key) => (
+                      <th key={key} scope="col" className={`py-2.5 font-bold ${lineHeadings[key]}`}>
+                        {key === 'quantity' ? 'Qty' : lineFields[key]}
+                      </th>
+                    ))}
+                    <th scope="col" className="w-12"><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y">
+                  {fields.slice(lineOffset, lineOffset + linePageSize).map((item, index) => {
+                    const position = lineOffset + index
+                    return (
+                      <tr key={item.id} className="align-top">
+                        {lineKeys.map((key) => (
+                          <td key={key} className={key === 'description' ? 'px-4 py-2.5' : 'px-2 py-2.5'}>
+                            <InvoiceInput form={form} name={`data.line_items.${position}.${key}`}
+                              label={`${lineFields[key]} ${position + 1}`} hideLabel numeric={key !== 'description'} />
+                          </td>
+                        ))}
+                        <td className="py-2.5">
+                          <Button type="button" variant="ghost" size="icon" aria-label={`Remove line item ${position + 1}`}
+                            onClick={() => {
+                              remove(position)
+                              setLinePage(Math.min(linePage, Math.max(0, Math.ceil((fields.length - 1) / linePageSize) - 1)))
+                            }}>
+                            <Trash2 aria-hidden="true" />
+                          </Button>
+                        </td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            </div>
+            <div className="px-4 py-3 sm:px-6">
+              <Button type="button" variant="outline" disabled={fields.length >= maxLineItems} onClick={() => {
+                setLinePage(Math.floor(fields.length / linePageSize))
+                append(blankLine, { shouldFocus: Math.floor(fields.length / linePageSize) === linePage })
+              }}>
+                <Plus aria-hidden="true" /> Add line item
+              </Button>
+            </div>
+            {lastPage > 0 && (
+              <div className="flex flex-wrap items-center gap-2 border-t px-4 py-3">
+                <Button type="button" variant="outline" disabled={linePage === 0}
+                  onClick={() => setLinePage(linePage - 1)}>Previous items</Button>
+                <Button type="button" variant="outline" disabled={linePage === lastPage}
+                  onClick={() => setLinePage(linePage + 1)}>Next items</Button>
+                <span className="ml-1 text-sm text-muted-foreground">Page {linePage + 1} of {lastPage + 1}</span>
+              </div>
+            )}
+            <FieldError className="px-4 pb-3" errors={[form.formState.errors.data?.line_items?.root]} />
+          </div>
+          <div className="flex justify-end border-t bg-muted/30 px-4 py-4 sm:px-6">
+            <div className="w-full max-w-72 space-y-3">
+              {totalKeys.map((key) => (
+                <div key={key} className={`grid grid-cols-[1fr_8rem] items-start gap-3 ${key === 'total' ? 'border-t pt-3 text-base font-bold' : 'text-sm'}`}>
+                  <span aria-hidden="true" className="py-1.5">{totalFields[key]}</span>
+                  <InvoiceInput form={form} name={`data.${key}`} label={totalFields[key]} hideLabel numeric prominent={key === 'total'} />
+                </div>
+              ))}
+            </div>
           </div>
         </section>
       </fieldset>
@@ -209,17 +268,6 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
           </ul>
         </aside>
       )}
-      <FieldError errors={[form.formState.errors.root]} />
-      <div className="flex justify-end gap-2">
-        <Button variant="outline" nativeButton={false} role="link" render={<Link to={routes.invoices} />}>Cancel</Button>
-        {conflict ? (
-          <Button type="button" disabled={busy} onClick={() => void reloadInvoice()}>
-            {reloading ? 'Reloading…' : 'Discard changes and reload'}
-          </Button>
-        ) : (
-          <Button type="submit" disabled={busy}>{save.isPending ? 'Saving…' : 'Save invoice'}</Button>
-        )}
-      </div>
     </form>
   )
 }
@@ -241,11 +289,10 @@ function ExistingInvoiceForm({ id }: { id: string }) {
 export default function InvoiceEditor() {
   const { invoiceId } = useParams()
   return (
-    <section className="mx-auto max-w-5xl space-y-5">
+    <section className="mx-auto max-w-5xl space-y-4 lg:pt-2">
       <Button variant="ghost" nativeButton={false} role="link" render={<Link to={routes.invoices} />}>
-        <ArrowLeft aria-hidden="true" /> Back to invoices
+        <ArrowLeft aria-hidden="true" /> Invoices
       </Button>
-      <h1 className="text-3xl font-semibold tracking-tight">{invoiceId ? 'Edit invoice' : 'Create invoice'}</h1>
       {invoiceId ? <ExistingInvoiceForm key={invoiceId} id={invoiceId} /> : <InvoiceForm />}
     </section>
   )

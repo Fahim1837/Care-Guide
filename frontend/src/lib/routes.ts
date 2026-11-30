@@ -6,6 +6,7 @@ import Login from '@/authentication/Login'
 import Register from '@/authentication/Register'
 import VerifyEmail from '@/authentication/VerifyEmail'
 import Documents from '@/documents/Documents'
+import DocumentDetails from '@/documents/DocumentDetails'
 import Invoice from '@/invoices/Invoice'
 import InvoiceEditor from '@/invoices/InvoiceEditor'
 import InvoicePreview from '@/invoices/InvoicePreview'
@@ -18,6 +19,7 @@ export const routes = {
   verifyEmail: '/verify-email',
   forgotPassword: '/forgot-password',
   documents: '/documents',
+  documentDetails: '/documents/:documentId',
   invoices: '/invoices',
   invoiceNew: '/invoices/new',
   invoiceEdit: '/invoices/:invoiceId/edit',
@@ -25,6 +27,7 @@ export const routes = {
   fallback: '*',
 } as const
 
+export const documentPath = (id: string) => routes.documentDetails.replace(':documentId', encodeURIComponent(id))
 export const invoiceEditPath = (id: string) => routes.invoiceEdit.replace(':invoiceId', encodeURIComponent(id))
 export const invoicePreviewPath = (id: string) => routes.invoicePreview.replace(':invoiceId', encodeURIComponent(id))
 
@@ -64,6 +67,7 @@ export function createAppRouter() {
         Component: PrivateLayout,
         children: [
           { path: routes.documents, Component: Documents },
+          { path: routes.documentDetails, Component: DocumentDetails },
           { path: routes.invoices, Component: Invoice },
           { path: routes.invoiceNew, Component: InvoiceEditor },
           { path: routes.invoiceEdit, Component: InvoiceEditor },

@@ -1,0 +1,19 @@
+import type { DocumentSummary } from './documentsServices'
+
+const labels = { queued: 'Queued', processing: 'Processing', completed: 'Completed', failed: 'Failed' }
+
+export default function DocumentStatus({ document }: { document: DocumentSummary }) {
+  const color = document.status === 'failed' ? 'bg-destructive/10 text-destructive'
+    : document.status === 'completed' ? 'bg-primary/10 text-primary' : 'bg-muted text-muted-foreground'
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${color}`}>
+        {labels[document.status]}
+      </span>
+      {document.status === 'processing' && (
+        <progress className="w-16 accent-primary" aria-label="Processing progress"
+          max={100} value={document.progress} />
+      )}
+    </div>
+  )
+}

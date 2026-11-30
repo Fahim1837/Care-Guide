@@ -1,7 +1,7 @@
 import re
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Count, F, Q
 from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
@@ -60,13 +60,18 @@ class InvoiceViewSet(ViewSet):
         query = payload.validated_data["q"]
         offset = payload.validated_data["offset"]
         limit = payload.validated_data["limit"]
-        records = self.invoices().order_by("-created_at", "-id")
+        records = self.invoices()
+        counts = records.aggregate(total_count=Count("pk"), review_count=Count("pk", filter=Q(review=True)))
+        if payload.validated_data["review"]:
+            records = records.filter(review=True)
+        records = records.order_by("-created_at", "-id")
         if query:
             records = records.filter(
                 Q(name__icontains=query) | Q(purchase_order__icontains=query)
                 | Q(data__icontains=query) | Q(document__name__icontains=query)
             )
         return Response({
+            **counts,
             "count": records.count(),
             "results": InvoiceListSerializer(records[offset:offset + limit], many=True).data,
         })

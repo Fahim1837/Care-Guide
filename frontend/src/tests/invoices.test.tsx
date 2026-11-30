@@ -19,9 +19,9 @@ let failCreate: boolean
 
 function record(id: string, name: string) {
   return {
-    id, name, purchase_order: '', end_date: null, document_id: null, document_name: null,
-    source: 'Manual entry', data: { invoice_number: 'INV-1', line_items: [] },
-    issues: [], review: false, revision: 3,
+    id, name, purchase_order: 'PO-17', end_date: null, document_id: null, document_name: null,
+    source: 'Manual entry', data: { invoice_number: 'INV-1', invoice_date: '2026-11-30', customer: 'Northline Care', total: '7862.40', currency: 'USD', line_items: [] },
+    issues: [], review: id === first, revision: 3,
   }
 }
 
@@ -44,7 +44,7 @@ beforeEach(() => {
   failCreate = false
   vi.spyOn(api, 'axiosApi').mockImplementation(async ({ url, method, data, params }) => {
     if (url === '/api/auth/me/') return { display_name: 'Ada' } as never
-    if (url === '/api/documents/') return { count: 0, results: [] } as never
+    if (url === '/api/documents/') return { count: 1, results: [{ id: second, name: 'Receipt.pdf' }] } as never
     if (url === root && method === 'POST') {
       if (failCreate) {
         throw Object.assign(new AxiosError(), {
@@ -54,8 +54,9 @@ beforeEach(() => {
       return records[0] as never
     }
     if (url === root) {
-      const found = records.filter((invoice) => invoice.name.toLowerCase().includes(params.q))
-      return { count: found.length, results: found.slice(params.offset, params.offset + params.limit) } as never
+      const found = records.filter((invoice) => (!params.review || invoice.review) && invoice.name.toLowerCase().includes(params.q))
+      return { count: found.length, total_count: records.length, review_count: records.filter((invoice) => invoice.review).length,
+        results: found.slice(params.offset, params.offset + params.limit) } as never
     }
     if (url === root + 'bulk-delete/') {
       records = records.filter(({ id }) => !data.ids.includes(id))
@@ -88,24 +89,50 @@ it('searches and pages the register and shows an empty search', async () => {
   records.push(...Array.from({ length: 24 }, (_, i) => record('extra-' + i, 'Extra ' + i)))
   const user = open()
   expect(await screen.findByText('Consulting')).toBeVisible()
+  const row = screen.getByRole('row', { name: /Consulting/ })
+  expect(within(row).getByText('Northline Care')).toBeVisible()
+  expect(within(row).getByText('30 Nov 2026')).toBeVisible()
+  expect(within(row).getByText('Needs review')).toBeVisible()
+  expect(within(row).getByText('$7,862.40')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Next' }))
   expect(await screen.findByText('Extra 23')).toBeVisible()
   await user.type(screen.getByRole('searchbox', { name: 'Search invoices' }), 'missing')
-  await user.click(screen.getByRole('button', { name: 'Search' }))
+  await user.keyboard('{Enter}')
   expect(await screen.findByText('No matching invoices.')).toBeVisible()
+})
+
+it('filters to invoices needing review while preserving the account summary', async () => {
+  const user = open()
+  expect(await screen.findByText('2 invoices · 1 needs review')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Needs review' }))
+  await waitFor(() => expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
+    url: root, params: expect.objectContaining({ review: true, offset: 0 }),
+  })))
+  expect(await screen.findByText('Consulting')).toBeVisible()
+  expect(screen.queryByText('Hosting')).not.toBeInTheDocument()
+  expect(screen.getByText('2 invoices · 1 needs review')).toBeVisible()
 })
 
 it('creates an invoice with a line item', async () => {
   const user = open('/invoices/new')
   expect(await screen.findByRole('heading', { name: 'Create invoice' })).toBeVisible()
+  expect(screen.getByLabelText('Issue date')).toHaveAttribute('type', 'date')
+  expect(screen.getByLabelText('End date')).toHaveAttribute('type', 'date')
+  expect(screen.getByRole('heading', { name: 'Create invoice' }).parentElement).toContainElement(screen.getByRole('button', { name: 'Save invoice' }))
+  expect(screen.queryByRole('searchbox', { name: 'Find a source document' })).not.toBeInTheDocument()
   await user.type(screen.getByLabelText('Invoice number'), 'CG-25')
+  await user.type(screen.getByRole('combobox', { name: 'Source document' }), 'Receipt')
+  await waitFor(() => expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
+    url: '/api/documents/', params: expect.objectContaining({ q: 'Receipt' }),
+  })))
+  await user.click(await screen.findByRole('option', { name: 'Receipt.pdf' }))
   await user.click(screen.getByRole('button', { name: 'Add line item' }))
   await user.type(screen.getByLabelText('Description 1'), 'Consulting')
   await user.click(screen.getByRole('button', { name: 'Save invoice' }))
   expect(await screen.findByText('Invoice created.')).toBeVisible()
   expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
     url: root, method: 'POST',
-    data: expect.objectContaining({ data: expect.objectContaining({
+    data: expect.objectContaining({ document_id: second, data: expect.objectContaining({
       invoice_number: 'CG-25', line_items: [expect.objectContaining({ description: 'Consulting' })],
     }) }),
   }))
@@ -124,7 +151,7 @@ it('associates a returned field error with the input and keeps the draft', async
 
 it('preserves an edit on a stale revision and saves with the loaded revision', async () => {
   const user = open('/invoices/' + first + '/edit')
-  const name = await screen.findByLabelText('Name')
+  const name = await screen.findByLabelText('Internal name (optional)')
   expect(name).toHaveValue('Consulting')
   await user.clear(name)
   await user.type(name, 'Consulting updated')
@@ -146,6 +173,16 @@ it('preserves an edit on a stale revision and saves with the loaded revision', a
   }))
 })
 
+it('preserves a legacy issue date when saving other changes', async () => {
+  records[0].data.invoice_date = 'As issued'
+  const user = open('/invoices/' + first + '/edit')
+  expect(await screen.findByText('Saved issue date: As issued')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Save invoice' }))
+  expect(await screen.findByText('Invoice updated.')).toBeVisible()
+  const patch = vi.mocked(api.axiosApi).mock.calls.find(([request]) => request.method === 'PATCH')
+  expect(patch?.[0].data.data).not.toHaveProperty('invoice_date')
+})
+
 it('previews the generated PDF and downloads the attachment', async () => {
   const makeUrl = vi.fn().mockReturnValue('blob:invoice')
   class MockURL extends URL {
@@ -156,7 +193,7 @@ it('previews the generated PDF and downloads the attachment', async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   const user = open()
   const row = await screen.findByRole('row', { name: /Consulting/ })
-  await user.click(within(row).getByRole('link', { name: 'Preview' }))
+  await user.click(within(row).getByText('30 Nov 2026'))
   expect(await screen.findByTitle('Invoice PDF')).toHaveAttribute('src', 'blob:invoice')
   expect(screen.queryByRole('button', { name: 'Save invoice' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Download PDF' }))
@@ -173,10 +210,12 @@ it('previews the generated PDF and downloads the attachment', async () => {
 it('cancels and confirms an individual deletion', async () => {
   const user = open()
   const row = await screen.findByRole('row', { name: /Consulting/ })
-  await user.click(within(row).getByRole('button', { name: 'Delete' }))
+  await user.click(within(row).getByRole('button', { name: /Invoice actions/ }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
   await user.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(row).toBeVisible()
-  await user.click(within(row).getByRole('button', { name: 'Delete' }))
+  await user.click(within(row).getByRole('button', { name: /Invoice actions/ }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Delete' }))
   await user.click(screen.getByRole('button', { name: 'Confirm delete' }))
   expect(await screen.findByText('Invoice deleted.')).toBeVisible()
   expect(screen.queryByText('Consulting')).not.toBeInTheDocument()

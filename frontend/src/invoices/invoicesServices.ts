@@ -1,5 +1,5 @@
 import { axiosApi, isAxiosError } from '@/lib/axiosApi'
-import type { InvoiceFormValues } from './invoiceSchema'
+import { issueDate, type InvoiceFormValues } from './invoiceSchema'
 
 type LineItem = InvoiceFormValues['data']['line_items'][number]
 type Header = Omit<InvoiceFormValues['data'], 'line_items'>
@@ -16,16 +16,17 @@ export type InvoiceSummary = {
   issues: string[]
   review: boolean
   revision: number
-  data: NullableFields<Pick<Header, 'invoice_number' | 'invoice_date' | 'total' | 'currency'>>
+  data: NullableFields<Pick<Header, 'invoice_number' | 'invoice_date' | 'customer' | 'supplier' | 'total' | 'currency'>>
 }
 
 export type InvoiceRecord = InvoiceSummary & {
   data: NullableFields<Header> & { line_items?: NullableFields<LineItem>[] }
 }
 
-export type InvoicePage = { count: number; results: InvoiceSummary[] }
-export type InvoiceFilters = { q: string; offset: number; limit: number }
-type InvoicePayload = Omit<InvoiceFormValues, 'end_date' | 'document_id'> & {
+export type InvoicePage = { count: number; total_count: number; review_count: number; results: InvoiceSummary[] }
+export type InvoiceFilters = { q: string; offset: number; limit: number; review: boolean }
+type InvoicePayload = Omit<InvoiceFormValues, 'end_date' | 'document_id' | 'data'> & {
+  data: Omit<InvoiceFormValues['data'], 'invoice_date'> & { invoice_date?: string }
   end_date: string | null
   document_id: string | null
 }
@@ -43,10 +44,12 @@ export function getInvoice(id: string, signal: AbortSignal) {
   return axiosApi<InvoiceRecord>({ url: detailUrl(id), signal })
 }
 
-export function saveInvoice(values: InvoiceFormValues, invoice?: { id: string; revision: number }) {
+export function saveInvoice(values: InvoiceFormValues, invoice?: InvoiceRecord) {
+  const savedDate = invoice?.data.invoice_date
   const data: InvoicePayload = {
-    ...values, end_date: values.end_date || null, document_id: values.document_id || null,
+    ...values, data: { ...values.data }, end_date: values.end_date || null, document_id: values.document_id || null,
   }
+  if (savedDate && !issueDate.safeParse(savedDate).success && !values.data.invoice_date) delete data.data.invoice_date
   return invoice
     ? axiosApi<InvoiceRecord>({ url: detailUrl(invoice.id), method: 'PATCH', data: { ...data, revision: invoice.revision } })
     : axiosApi<InvoiceRecord>({ url: invoicesUrl, method: 'POST', data })

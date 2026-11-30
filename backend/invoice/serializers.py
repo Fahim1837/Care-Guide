@@ -4,6 +4,7 @@ from documents.models import Invoice
 
 
 class InvoiceListQuerySerializer(serializers.Serializer):
+    review = serializers.BooleanField(default=False)
     q = serializers.CharField(max_length=200, allow_blank=True, default="")
     offset = serializers.IntegerField(min_value=0, max_value=100_000, default=0)
     limit = serializers.IntegerField(min_value=1, max_value=100, default=25)
@@ -72,4 +73,6 @@ class InvoiceListSerializer(InvoiceSerializer):
     data = serializers.SerializerMethodField()
 
     def get_data(self, invoice):
-        return {key: invoice.data.get(key) for key in ("invoice_number", "invoice_date", "total", "currency")}
+        return {key: invoice.data.get(key) for key in (
+            "invoice_number", "invoice_date", "customer", "supplier", "total", "currency",
+        )}
