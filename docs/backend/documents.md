@@ -1,0 +1,53 @@
+﻿# Documents API
+
+## Goal and references
+
+Port the Documents routes from `E:/Programming/Care Guilde/backend/invoicehub/urls.py` and `documents/api.py`. The frontend Documents page and services are placeholders. Manual invoice management belongs to the separate invoice app.
+
+This workspace uses UUIDv7 models, per-account access, and Celery for both processing and deletion. The reference uses shared records and RQ for processing.
+
+## Routes and API contract
+
+All routes require the existing JWT or session authentication. Unauthenticated requests return 401. Resources outside the signed-in account return 404.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| GET /api/documents/ | offset, limit, q, kind, status, mode | 200 with count, results, status_counts, deletable_count |
+| POST /api/documents/ | multipart files, 1�20 uploads | 202 with results |
+| GET /api/documents/{id}/ | offset/limit or positive source position | 200 with summary, source_count, invoices, events or position, label, text |
+| GET /api/documents/{id}/file/ | none | 200 attachment, 404 for missing file |
+| POST /api/documents/{id}/retry/ | none | 202 with summary |
+| DELETE /api/documents/{id}/ | none | 202 with deletion job |
+| POST /api/documents/bulk-delete/ | 1�100 unique UUIDs in ids, or all=true with filters and count | 202 with deletion job |
+| GET /api/document-deletions/{id}/ | none | 200 with deletion job |
+
+Summary fields are id, name, kind, status, progress, attempt, error, created, and invoice_count. Semantic search adds score based on indexed invoice terms. Processing filters and counts include queued records. Offset defaults to 0 and limit defaults to 25 for collection and 10 for detail. Limits are capped at 100. Status counts cover all documents owned by the current account. Embedded invoices expose id, source, data, revision, issues, review, and comparisons. Invoice data includes invoice_number, invoice_date, supplier, customer, subtotal, tax, total, currency, and line_items. Line items contain description, quantity, unit_price, and amount. Comparisons expose document_id, name, invoice_id, source, type, status, and fields. Events include created, kind, message and details. Deletion jobs expose id, status, deleted, skipped, cleanup_failures, and error.
+
+Accepted extensions are PDF, JPEG, PNG, TIFF, CSV, XLS and XLSX. Empty or unsupported uploads, files above 100 MiB, batches above 200 MiB, invalid bulk IDs, and invalid source positions return 400. Malformed route UUIDs return 404. Deleting active documents, retrying a nonfailed document, or confirming a stale filtered selection returns 409. Unknown sources return 404. Serializer errors use field keys or non_field_errors. Business conflicts use an error field.
+
+Processing publishes after commit and persists original files, parsed sources, invoices, and events. The worker reads OPENAI_API_KEY and OPENAI_MODEL from backend configuration. With a key, it sends parsed invoice text to OpenAI for structured extraction. Without a key it uses local extraction. Failed attempts can be retried. Deletion runs after commit, cascades document data and cleans up uploaded files. Workers guard duplicate deliveries and scope deletion and comparison queries by owner.
+
+## Acceptance criteria
+
+1. An unauthenticated client receives 401 and authenticated clients can access only their own documents and jobs.
+2. An authenticated client can upload a valid batch, receive queued records and download each original. Invalid batches create no records.
+3. List filters, pagination, text search and semantic ranking select only matching owned records. Detail returns extracted invoices, events or the selected source.
+4. Only failed documents can be retried and the next attempt is published after commit.
+5. Explicit and filtered deletion create pollable jobs and reject active, missing or stale selections.
+6. Workers persist parsed results, report processing failures, and remove database records and files on deletion. Repeated delivery preserves the result.
+
+## TODOs
+
+- [ ] Run API tests for AC1�AC5 in Red and Green.
+- [x] Run worker tests for AC6, including the OpenAI request with a mocked response.
+- [x] Add models, migration, serializers, ViewSets, extraction and tasks.
+- [x] Verify backend and Nginx/Compose paths.
+
+## Verification
+
+- Red. The authenticated upload, processing and deletion setup returned 501 in three cases after route stubs were added. The unauthenticated case returned 401.
+- Green. All seven focused tests and all 24 backend tests passed. Django system checks passed and the migration check detected no drift.
+- Both Docker images built. Compose supplies the existing OpenAI variables to the worker and mounts the same database and media volume on the API and worker. Tesseract is included in the backend image for OCR.
+- Live structured extraction used a synthetic invoice and returned HTTP 401 with the key from the development environment. The mocked OpenAI test passed.
+- Compose smoke. The production stack became healthy. Both Documents URLs returned 401 through Nginx without authentication. A JWT-authenticated CSV upload was processed by Celery, returned the expected invoice number, downloaded intact, and was deleted with zero cleanup failures. The seven Documents tests also passed inside the production container.
+- The built backend image passed the CI-equivalent Django system check, migration check, and full 24-test suite using a temporary SQLite path. OpenAI extraction uses the Chat Completions structured response format documented in the [OpenAI API reference](https://developers.openai.com/api/reference/resources/chat/subresources/completions/methods/create).

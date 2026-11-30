@@ -17,6 +17,8 @@ Including another URLconf
 from django.contrib import admin
 from django.urls import include, path
 
+from documents.urls import deletion_status
+
 from .views import health_check
 
 urlpatterns = [
@@ -24,5 +26,6 @@ urlpatterns = [
     path('admin/', admin.site.urls),
     path("api/auth/", include("authentication.urls")),
     path("api/documents/", include("documents.urls")),
+    path("api/document-deletions/<uuid:job_id>/", deletion_status, name="documents-deletion"),
     path("api/invoices/", include("invoice.urls")),
 ]

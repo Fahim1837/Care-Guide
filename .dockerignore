@@ -33,3 +33,6 @@ frontend/coverage
 **/*.log
 **/.DS_Store
 **/Thumbs.db
+backend/media
+backend/db.uuid7.sqlite3
+backend/db.uuid7.sqlite3-*

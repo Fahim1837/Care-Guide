@@ -43,9 +43,15 @@ jobs:
           docker build -f docker/backend.Dockerfile -t "$BACKEND_IMAGE" .
           docker build -f docker/frontend.Dockerfile -t "$FRONTEND_IMAGE" .
       - name: Check Django and run tests
-        run: docker compose run --rm --no-deps backend sh -ec 'python manage.py check && python manage.py test'
+        run: |
+          docker compose run --rm --no-deps \
+            -e DJANGO_ENV=test -e DJANGO_DEBUG=0 \
+            -e DJANGO_DATABASE_PATH=/tmp/care-guide-ci.sqlite3 \
+            -e DJANGO_EMAIL_BACKEND=django.core.mail.backends.locmem.EmailBackend \
+            backend sh -ec 'python manage.py check && python manage.py makemigrations --check --dry-run && python manage.py test'
       - name: Smoke test the stack
         run: |
+          docker compose pull redis
           docker compose up -d --pull never --wait --wait-timeout 90
           for route in / /login /register /verify-email /forgot-password /documents /invoices /admin/login/ /static/admin/css/base.css; do
             status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
@@ -59,6 +65,11 @@ jobs:
           status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
             --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/api/auth/me/)
           test "$status" = 401
+          for route in /api/documents/ /api/document-deletions/00000000-0000-0000-0000-000000000000/; do
+            status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
+              --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:3000${route}")
+            test "$status" = 401
+          done
       - name: Show service logs
         if: failure()
         run: docker compose logs
