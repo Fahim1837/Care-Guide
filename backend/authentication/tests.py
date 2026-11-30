@@ -1,3 +1,187 @@
-from django.test import TestCase
+import json
+import re
+from base64 import urlsafe_b64decode
+from datetime import timedelta
+from hashlib import sha256
+from io import BytesIO
+from unittest.mock import patch
+from urllib.parse import parse_qs, urlsplit
 
-# Create your tests here.
+from django.contrib.auth import get_user_model
+from django.core import mail
+from django.core.cache import cache
+from django.test import override_settings
+from django.utils import timezone
+from rest_framework.exceptions import AuthenticationFailed
+from rest_framework.test import APIRequestFactory, APITestCase
+from rest_framework.views import APIView
+from rest_framework_simplejwt.tokens import AccessToken
+
+from .models import EmailVerification, GoogleIdentity
+
+
+@override_settings(
+    PUBLIC_APP_URL="http://testserver",
+    RECRUITER_PASSWORD="demo-test-password",
+    GOOGLE_CLIENT_ID="test-client",
+    GOOGLE_CLIENT_SECRET="test-secret",
+)
+class AuthenticationTests(APITestCase):
+    registration = {
+        "first_name": "Ada", "last_name": "Lovelace", "email": "Ada@example.com",
+        "password": "testpass", "confirm_password": "testpass",
+    }
+
+    def setUp(self):
+        cache.clear()
+
+    def post_auth(self, action, payload):
+        return self.client.post(f"/api/auth/{action}/", payload, format="json")
+
+    def register(self):
+        with patch("secrets.randbelow", return_value=42):
+            return self.post_auth("register", self.registration)
+
+    def assert_bearer_user(self, token, username):
+        request = APIRequestFactory().get("/", HTTP_AUTHORIZATION=f"Bearer {token}")
+        view = APIView()
+        view.args, view.kwargs = (), {}
+        user = view.initialize_request(request).user
+        self.assertEqual(user.username, username)
+        self.assertEqual(AccessToken(token)["user_id"], str(user.pk))
+
+    def test_project_authentication_models_have_uuid7_and_timestamps(self):
+        user = get_user_model().objects.create_user("uuid-user")
+        for model in (get_user_model(), EmailVerification, GoogleIdentity):
+            with self.subTest(model=model):
+                instance = model()
+                self.assertEqual(instance.pk.version, 7)
+                self.assertIsNotNone(model._meta.get_field("created_at"))
+                self.assertIsNotNone(model._meta.get_field("updated_at"))
+        self.assertEqual(user.pk.version, 7)
+
+    def test_registration_validation_and_sign_in(self):
+        for changes in ({"password": "1234567", "confirm_password": "1234567"},
+                        {"confirm_password": "different"}):
+            response = self.post_auth("register", {**self.registration, **changes})
+            self.assertEqual(response.status_code, 400)
+            self.assertIsInstance(response.json()["error"], str)
+        self.assertEqual(self.register().status_code, 202)
+        credentials = {"username": "ADA@example.com", "password": "testpass"}
+        self.assertEqual(self.post_auth("login", credentials).status_code, 401)
+        self.assertIn("000042", mail.outbox[-1].body)
+        data = {"email": "Ada@example.com", "code": "000042"}
+        self.assertEqual(self.post_auth("verify", data).status_code, 200)
+        self.assertEqual(self.post_auth("verify", data).status_code, 400)
+        response = self.post_auth("login", credentials)
+        self.assertEqual(response.status_code, 200)
+        self.assert_bearer_user(response.json()["token"], "ada@example.com")
+
+    def test_resend_rotates_codes_and_email_link_is_browser_bound(self):
+        self.assertEqual(self.register().status_code, 202)
+        payload = {"email": "ada@example.com"}
+        self.assertEqual(self.post_auth("resend", payload).status_code, 429)
+        with (
+            patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(minutes=2)),
+            patch("secrets.randbelow", return_value=43),
+        ):
+            self.assertEqual(self.post_auth("resend", payload).status_code, 202)
+        self.assertEqual(self.post_auth("verify", {**payload, "code": "000042"}).status_code, 400)
+        link = re.search(r"verify_token=([\w-]+)", mail.outbox[-1].body)[1]
+        data = {**payload, "link": link}
+        other_browser = self.client_class()
+        self.assertEqual(other_browser.post("/api/auth/verify/", data, format="json").status_code, 400)
+        self.assertEqual(self.post_auth("verify", data).status_code, 200)
+
+    def test_expired_code_and_attempt_limit(self):
+        self.assertEqual(self.register().status_code, 202)
+        payload = {"email": "ada@example.com", "code": "000042"}
+        with patch("django.utils.timezone.now", return_value=timezone.now() + timedelta(minutes=16)):
+            self.assertEqual(self.post_auth("verify", payload).status_code, 400)
+        for _ in range(5):
+            self.assertEqual(self.post_auth("verify", {**payload, "code": "123456"}).status_code, 400)
+        self.assertEqual(self.post_auth("verify", payload).status_code, 400)
+
+    def test_recruiter_autofill_and_login(self):
+        response = self.client.get("/api/auth/demo/")
+        self.assertEqual(response.status_code, 200)
+        credentials = response.json()
+        self.assertEqual(credentials, {"username": "Recruiter", "password": "demo-test-password"})
+        response = self.post_auth("login", credentials)
+        self.assertEqual(response.status_code, 200)
+        self.assert_bearer_user(response.json()["token"], "Recruiter")
+        with self.settings(RECRUITER_PASSWORD=None):
+            self.assertEqual(self.client.get("/api/auth/demo/").status_code, 404)
+
+    def test_recovery_is_neutral_and_link_can_only_be_used_once(self):
+        user = get_user_model().objects.create_user("ada", "ada@example.com", "old-password")
+        login = self.post_auth("login", {"username": "ada", "password": "old-password"})
+        old_token = login.json()["token"]
+        unknown = self.post_auth("forgot-password", {"email": "unknown@example.com"})
+        self.assertEqual(len(mail.outbox), 0)
+        known = self.post_auth("forgot-password", {"email": user.email})
+        self.assertEqual(known.status_code, 200)
+        self.assertEqual(known.json(), unknown.json())
+        url = re.search(r"http://testserver(\S+)", mail.outbox[-1].body)[1]
+        self.client = self.client_class(enforce_csrf_checks=True)
+        reset = self.client.get(url, follow=True)
+        self.assertContains(reset, "csrfmiddlewaretoken")
+        form_url = reset.redirect_chain[-1][0]
+        form_data = {"new_password1": "new-password", "new_password2": "new-password"}
+        self.assertEqual(self.client.post(form_url, form_data).status_code, 403)
+        form_data["csrfmiddlewaretoken"] = self.client.cookies["csrftoken"].value
+        self.assertEqual(self.client.post(form_url, form_data).status_code, 302)
+        user.refresh_from_db()
+        self.assertTrue(user.check_password("new-password"))
+        self.assertContains(self.client.get(url, follow=True), "invalid or expired")
+        with self.assertRaises(AuthenticationFailed):
+            self.assert_bearer_user(old_token, "ada")
+
+    def start_google(self):
+        response = self.client.get("/api/auth/google/start/")
+        self.assertEqual(response.status_code, 302)
+        query = parse_qs(urlsplit(response.url).query)
+        self.assertEqual(query["code_challenge_method"], ["S256"])
+        return query["state"][0]
+
+    def test_google_flow_and_completion_replay(self):
+        start = self.client.get("/api/auth/google/start/")
+        query = parse_qs(urlsplit(start.url).query)
+        state = query["state"][0]
+        profile = {
+            "sub": "google-user", "email": "google@example.com", "email_verified": True,
+        }
+        with patch("authentication.views.urlopen", side_effect=[
+            BytesIO(b'{"access_token": "provider-token"}'),
+            BytesIO(json.dumps(profile).encode()),
+        ]) as exchange:
+            response = self.client.get("/api/auth/google/callback/", {"code": "code", "state": state})
+        token_request, userinfo_request = exchange.call_args_list
+        form = parse_qs(token_request.kwargs["data"].decode())
+        self.assertEqual(form["redirect_uri"], query["redirect_uri"])
+        self.assertEqual(form["code"], ["code"])
+        verifier = form["code_verifier"][0]
+        self.assertEqual(
+            sha256(verifier.encode()).digest(), urlsafe_b64decode(query["code_challenge"][0] + "="),
+        )
+        self.assertEqual(userinfo_request.args[0].get_header("Authorization"), "Bearer provider-token")
+        self.assertTrue(response.url.endswith("/#google-complete"))
+        response = self.post_auth("google/complete", {})
+        self.assertEqual(response.status_code, 200)
+        self.assert_bearer_user(response.json()["token"], "google@example.com")
+        self.assertEqual(self.post_auth("google/complete", {}).status_code, 401)
+
+    def test_google_rejects_bad_state_and_existing_email(self):
+        self.start_google()
+        with patch("authentication.views.GoogleViewSet.fetch_profile") as exchange:
+            response = self.client.get("/api/auth/google/callback/", {"code": "code", "state": "wrong"})
+        exchange.assert_not_called()
+        self.assertTrue(response.url.endswith("/#google-error"))
+        get_user_model().objects.create_user("ada", "ada@example.com", "old-password")
+        state = self.start_google()
+        with patch("authentication.views.GoogleViewSet.fetch_profile", return_value={
+            "sub": "unlinked", "email": "ada@example.com", "email_verified": True,
+        }):
+            response = self.client.get("/api/auth/google/callback/", {"code": "code", "state": state})
+        self.assertTrue(response.url.endswith("/#google-error"))
+        self.assertEqual(self.post_auth("google/complete", {}).status_code, 401)

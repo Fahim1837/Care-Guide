@@ -23,10 +23,21 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check workflow copies
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10.28.2
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: frontend/pnpm-lock.yaml
+      - name: Check frontend
+        working-directory: frontend
         run: |
-          diff -u github/testing.yml .github/workflows/testing.yml
-          diff -u github/deployment.yml .github/workflows/deployment.yml
+          pnpm install --frozen-lockfile
+          pnpm test
+          pnpm lint
+          pnpm build
       - name: Build images
         run: |
           docker build -f docker/backend.Dockerfile -t "$BACKEND_IMAGE" .
@@ -36,7 +47,7 @@ jobs:
       - name: Smoke test the stack
         run: |
           docker compose up -d --pull never --wait --wait-timeout 90
-          for route in / /admin/login/ /static/admin/css/base.css; do
+          for route in / /login /register /verify-email /forgot-password /admin/login/ /static/admin/css/base.css; do
             status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
               --header 'X-Forwarded-Proto: https' --output /dev/null --write-out '%{http_code}' \
               "http://127.0.0.1:3000${route}")

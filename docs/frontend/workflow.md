@@ -16,7 +16,7 @@ The frontend has three features. Create a separate spec under `docs/frontend/` f
 - **`*Services.ts`** files hold typed API functions for the feature. Use the shared Axios client, return response data, and propagate request failures to the caller.
 - **`use*.ts`** files hold feature hooks. Use them to wrap `useQuery` and `useMutation`, call feature services, and manage feature query keys and cache invalidation. Feature views consume these hooks.
 
-Keep all shared library files together in [`frontend/src/lib/`](../../frontend/src/lib/) and import them through `@/lib/`. Use `axiosApi.ts` for the shared Axios client, `queryClients.ts` for QueryClient setup, `routes.ts` for shared paths and path builders, and `utils.ts` for shared helpers. Keep generated shadcn components under `src/components/ui/` and colocate feature tests and feature-specific schemas with their feature.
+Keep all shared library files together in [`frontend/src/lib/`](../../frontend/src/lib/) and import them through `@/lib/`. Use `axiosApi.ts` for the shared Axios client, `queryClients.ts` for QueryClient setup, `routes.ts` for shared paths and path builders, and `utils.ts` for shared helpers. Keep generated shadcn components under `src/components/ui/` and feature-specific schemas in their feature folders.
 
 ## Test-driven development
 
@@ -79,21 +79,15 @@ Use `BrowserRouter` at the app entry point and define page routes with `Routes` 
 
 ## Unit and component testing
 
-The frontend currently has build and lint scripts. Set up Vitest and Testing Library as the first frontend tooling task. Run the following from `frontend/`.
+From `frontend/`, run `pnpm test` for a single pass or `pnpm test:watch` while developing. Vitest reuses Vite's `@/` alias and uses `jsdom` for component tests. `src/lib/testSetup.ts` loads the DOM matchers and registers Testing Library cleanup. [Vitest](https://vitest.dev/guide/) · [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/)
 
-```sh
-pnpm add -D vitest jsdom @testing-library/react @testing-library/dom @testing-library/user-event @testing-library/jest-dom
-```
-
-Configure Vitest to use `jsdom` for component tests, resolve the same `@/` aliases as Vite, and load a setup file that imports `@testing-library/jest-dom/vitest` and registers Testing Library cleanup. Add `test` as `vitest run` and `test:watch` as `vitest`. Commit the package and lockfile changes with the setup. [Vitest](https://vitest.dev/guide/) · [React Testing Library](https://testing-library.com/docs/react-testing-library/intro/)
-
-- Colocate `*.test.ts` and `*.test.tsx` with the code they cover. Unit-test schemas and pure functions directly. Use component tests for form interaction, validation messages, route behavior, and server-state feedback.
+- Put all `*.test.ts` and `*.test.tsx` files under [`frontend/src/tests/`](../../frontend/src/tests/). Follow `authentication.test.tsx` as the existing example for future features. Unit-test schemas and pure functions directly. Use component tests for form interaction, validation messages, route behavior, and server-state feedback.
 - Render the real feature with its providers. Use a fresh `QueryClient` per test with retries disabled and mock the API boundary for deterministic success and failure responses.
 - Find elements by accessible role or label, use `userEvent.setup()` for interactions, and await asynchronous UI changes with `findBy*` or `waitFor`. Cover the behavior Care Guide adds when composing shadcn components.
 
 ## Git, GitHub Actions, and Docker
 
-Use a Git branch for each feature and include the spec, tests, implementation, and any generated shadcn or lockfile changes in the PR. Once the testing setup is in place, run these checks from `frontend/` before marking a feature ready.
+Use a Git branch for each feature and include the spec, tests, implementation, and any generated shadcn or lockfile changes in the PR. Run these checks from `frontend/` before marking a feature ready.
 
 ```sh
 pnpm test
@@ -101,4 +95,4 @@ pnpm lint
 pnpm build
 ```
 
-As part of the testing setup, add a frontend CI step or job that installs with `pnpm install --frozen-lockfile` and runs those three commands. Keep `.github/workflows/testing.yml` and `github/testing.yml` synchronized because the existing workflow checks both copies. Keep the existing Docker image builds and Compose smoke checks as the verification for the packaged frontend and its routing through Nginx. Add a smoke check when a feature changes a deployment-sensitive path or proxy behavior.
+The frontend CI step in `.github/workflows/testing.yml` installs with `pnpm install --frozen-lockfile` and runs those three commands. The Docker image builds and Compose smoke checks verify the packaged frontend and its routing through Nginx. Add a smoke check when a feature changes a deployment-sensitive path or proxy behavior.

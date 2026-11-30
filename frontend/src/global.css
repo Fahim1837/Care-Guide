@@ -117,6 +117,30 @@
     --sidebar-ring: oklch(0.556 0 0);
 }
 
+.auth-page {
+  --background: oklch(0.965 0.012 169);
+  --foreground: oklch(0.23 0.025 178);
+  --card: oklch(0.992 0.003 169);
+  --card-foreground: var(--foreground);
+  --primary: oklch(0.47 0.096 165);
+  --accent: oklch(0.925 0.037 164);
+  --accent-foreground: oklch(0.31 0.067 165);
+  --border: oklch(0.90 0.017 168);
+  --input: oklch(0.86 0.022 169);
+  --ring: oklch(0.62 0.09 165);
+}
+
+.dark .auth-page {
+  --background: oklch(0.18 0.015 169);
+  --foreground: oklch(0.96 0.012 169);
+  --card: oklch(0.24 0.018 169);
+  --primary: oklch(0.79 0.11 165);
+  --accent: oklch(0.34 0.055 165);
+  --accent-foreground: oklch(0.93 0.033 165);
+  --border: oklch(0.36 0.024 169);
+  --input: oklch(0.45 0.025 169);
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
