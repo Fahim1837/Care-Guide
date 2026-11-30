@@ -32,11 +32,11 @@ export function useDocument(id: string, offset: number, limit: number) {
   })
 }
 
-export function useDocumentSource(id: string, position: number | null) {
+export function useDocumentSource(id: string, source: number | string | null) {
   return useQuery({
-    queryKey: [...documentsKey, 'source', id, position],
-    enabled: position !== null,
-    queryFn: ({ signal }) => getDocumentSource(id, position ?? 1, signal),
+    queryKey: [...documentsKey, 'source', id, source],
+    enabled: source !== null,
+    queryFn: ({ signal }) => getDocumentSource(id, source ?? 1, signal),
   })
 }
 

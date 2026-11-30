@@ -1,6 +1,6 @@
 ﻿import { ArrowLeft, Download, RotateCw } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { documentPath, invoiceEditPath, invoicePreviewPath, routes } from '@/lib/routes'
@@ -11,9 +11,11 @@ import { useDocument, useDocumentSource, useDownloadDocument, useRetryDocument }
 const pageSize = 10
 const panel = 'space-y-4 rounded-xl border bg-card p-4 sm:p-5'
 
-function SourceReader({ id, count }: { id: string; count: number }) {
-  const [input, setInput] = useState('1')
-  const [position, setPosition] = useState<number | null>(null)
+function SourceReader({ id, count, initialSource }: {
+  id: string; count: number; initialSource: number | string | null
+}) {
+  const [input, setInput] = useState(typeof initialSource === 'number' ? String(initialSource) : '1')
+  const [position, setPosition] = useState(initialSource)
   const source = useDocumentSource(id, position)
   return (
     <section className={panel}>
@@ -135,6 +137,7 @@ function DocumentHeading({ document }: { document: DocumentDetail }) {
 }
 
 function DetailContent({ id }: { id: string }) {
+  const [params] = useSearchParams()
   const [offset, setOffset] = useState(0)
   const detail = useDocument(id, offset, pageSize)
   if (detail.isPending) return <p role="status">Loading document…</p>
@@ -147,11 +150,20 @@ function DetailContent({ id }: { id: string }) {
 
   const document = detail.data
   const count = document.invoice_count ?? 0
+  const requestedSource = Number(params.get('source'))
+  const initialSource = Number.isInteger(requestedSource) && requestedSource >= 1 && requestedSource <= document.source_count
+    ? requestedSource : params.get('source_label')?.trim().slice(0, 200) || null
+  const source = <SourceReader key={params.toString()} id={id} count={document.source_count} initialSource={initialSource} />
   return (
     <>
       <DocumentHeading document={document} />
+      {initialSource !== null && source}
       <section className={panel}>
         <h2 className="font-semibold">Extracted invoices ({count})</h2>
+        {!!document.excluded_count && <Link className="text-sm font-medium text-primary hover:underline"
+          to={`${routes.invoices}?${new URLSearchParams({ excluded: 'true', q: document.name })}`}>
+          Excluded source sections ({document.excluded_count})
+        </Link>}
         {document.invoices.length === 0 && <p className="text-sm text-muted-foreground">No invoices on this page.</p>}
         {document.invoices.map((invoice) => <ExtractedInvoiceCard key={invoice.id} invoice={invoice} />)}
         {(count > pageSize || offset > 0) && (
@@ -162,7 +174,7 @@ function DetailContent({ id }: { id: string }) {
           </div>
         )}
       </section>
-      <SourceReader id={id} count={document.source_count} />
+      {initialSource === null && source}
       <section className={panel}>
         <h2 className="font-semibold">Recent activity</h2>
         {document.events.length === 0 ? <p className="text-sm text-muted-foreground">No activity yet.</p> : (

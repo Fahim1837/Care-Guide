@@ -14,6 +14,7 @@ from .serializers import (
     DocumentSerializer,
     EventSerializer,
     InvoiceSerializer,
+    SourceLabelSerializer,
     SourcePositionSerializer,
     SourceSerializer,
     UploadSerializer,
@@ -57,7 +58,8 @@ def status_counts(records):
 def filtered_documents(records, filters):
     query = filters.get("q", "").strip()[:200]
     status, kind = filters.get("status"), filters.get("kind")
-    records = records.annotate(invoice_count=Count("invoices"))
+    excluded = Q(invoices__classification=Invoice.Classification.EXCLUDED)
+    records = records.annotate(invoice_count=Count("invoices", filter=~excluded))
     if status == "processing":
         records = records.filter(status__in=ACTIVE_STATUSES)
     elif status:
@@ -154,18 +156,28 @@ class DocumentsViewSet(ViewSet):
             payload.is_valid(raise_exception=True)
             source = get_object_or_404(document.sources, position=payload.validated_data["source"])
             return Response(SourceSerializer(source).data)
+        if "source_label" in request.query_params:
+            payload = SourceLabelSerializer(data=request.query_params)
+            payload.is_valid(raise_exception=True)
+            source = document.sources.filter(label=payload.validated_data["source_label"]).order_by("position").first()
+            if source is None:
+                return Response({"error": "The extracted source could not be found."}, status=404)
+            return Response(SourceSerializer(source).data)
         offset, limit = paging(request, 10)
-        records = list(document.invoices.select_related("document").order_by("id")[offset:offset + limit])
+        excluded = Q(classification=Invoice.Classification.EXCLUDED)
+        active = document.invoices.exclude(excluded)
+        records = list(active.select_related("document").order_by("id")[offset:offset + limit])
         groups = {}
         for peer in Invoice.objects.filter(
             document__owner=request.user,
             identity__in={item.identity for item in records if item.identity},
-        ).select_related("document").order_by("id"):
+        ).exclude(excluded).select_related("document").order_by("id"):
             groups.setdefault(peer.identity, []).append(peer)
-        document.invoice_count = document.invoices.count()
+        document.invoice_count = active.count()
         return Response({
             **DocumentSerializer(document).data,
             "source_count": document.sources.count(),
+            "excluded_count": document.invoices.filter(excluded).count(),
             "invoices": [invoice_result(item, groups.get(item.identity, [])) for item in records],
             "events": EventSerializer(document.events.order_by("-id")[:25], many=True).data,
         })

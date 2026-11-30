@@ -16,11 +16,14 @@ let router: ReturnType<typeof createAppRouter>
 let records: ReturnType<typeof record>[]
 let failEdit: boolean
 let failCreate: boolean
+let failPreview: boolean
 
 function record(id: string, name: string) {
   return {
-    id, name, purchase_order: 'PO-17', end_date: null, document_id: null, document_name: null,
-    source: 'Manual entry', data: { invoice_number: 'INV-1', invoice_date: '2026-11-30', customer: 'Northline Care', total: '7862.40', currency: 'USD', line_items: [] },
+    id, name, purchase_order: 'PO-17', end_date: null, document_id: null as string | null, document_name: null as string | null,
+    document_kind: null as string | null, classification: 'unclassified',
+    source_location: null as null | { kind: string; start: number; end: number; label: string; first_label: string },
+    source: 'Manual entry', data: { invoice_number: 'INV-1', invoice_date: '2026-11-30', supplier: 'Common Desk Supply', customer: 'Northline Care', subtotal: '7280', tax: '582.40', total: '7862.40', currency: 'USD', line_items: [] as { description: string; quantity: string; unit_price: string; amount: string }[] },
     issues: [], review: id === first, revision: 3,
   }
 }
@@ -42,6 +45,7 @@ beforeEach(() => {
   records = [record(first, 'Consulting'), record(second, 'Hosting')]
   failEdit = false
   failCreate = false
+  failPreview = false
   vi.spyOn(api, 'axiosApi').mockImplementation(async ({ url, method, data, params }) => {
     if (url === '/api/auth/me/') return { display_name: 'Ada' } as never
     if (url === '/api/documents/') return { count: 1, results: [{ id: second, name: 'Receipt.pdf' }] } as never
@@ -54,8 +58,11 @@ beforeEach(() => {
       return records[0] as never
     }
     if (url === root) {
-      const found = records.filter((invoice) => (!params.review || invoice.review) && invoice.name.toLowerCase().includes(params.q))
-      return { count: found.length, total_count: records.length, review_count: records.filter((invoice) => invoice.review).length,
+      const available = records.filter((invoice) => invoice.classification !== 'excluded')
+      const excluded = records.filter((invoice) => invoice.classification === 'excluded')
+      const found = (params.excluded ? excluded : available).filter((invoice) =>
+        (!params.review || invoice.review) && [invoice.name, invoice.data.supplier].some((value) => value.toLowerCase().includes(params.q.toLowerCase())))
+      return { count: found.length, total_count: available.length, excluded_count: excluded.length, review_count: available.filter((invoice) => invoice.review).length,
         results: found.slice(params.offset, params.offset + params.limit) } as never
     }
     if (url === root + 'bulk-delete/') {
@@ -71,10 +78,77 @@ beforeEach(() => {
         response: { status: 409, data: { error: 'This invoice has changed. Reload before editing.' } },
       })
     }
+    if (url === detail && method === 'PATCH' && data.classification) {
+      records[0] = { ...records[0], classification: data.classification, revision: records[0].revision + 1 }
+    }
     if (url === detail) return records[0] as never
+    if (url === detail + 'preview/' && failPreview) throw new Error('PDF request interrupted.')
     if (url === detail + 'preview/' || url === detail + 'download/') return pdf as never
     throw new Error('Unexpected request to ' + url)
   })
+})
+
+it('finds the supplier, opens the source location, and returns to the same review search and page', async () => {
+  records[0] = { ...records[0], source: 'Page 187 – Page 200', document_id: second, document_name: 'Report.pdf', document_kind: 'pdf',
+    source_location: { kind: 'page', start: 187, end: 200, label: 'Pages 187–200', first_label: 'Page 187' } }
+  records[1].data.supplier = 'Another supplier'
+  const user = open('/invoices?q=Common+Desk+Supply&review=true')
+  const row = await screen.findByRole('row', { name: /Consulting/ })
+  expect(within(row).getByText('Common Desk Supply')).toBeVisible()
+  expect(within(row).getByRole('link', { name: /Report.pdf.*Pages 187–200/ })).toHaveAttribute('href', expect.stringContaining('source=187'))
+  expect(screen.getByText('1 result')).toBeVisible()
+  await user.click(within(row).getByRole('link', { name: 'Review' }))
+  expect(await screen.findByRole('heading', { name: 'Review invoice' })).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'Cancel' }))
+  expect(router.state.location.search).toBe('?q=Common+Desk+Supply&review=true')
+})
+
+it('excludes and restores the unidentified source section without deleting the record', async () => {
+  records[0] = { ...records[0], name: '', source: 'Page 1 – Page 24', document_id: second, document_name: 'Report.pdf', document_kind: 'pdf',
+    data: { ...records[0].data, invoice_number: '' },
+    source_location: { kind: 'page', start: 1, end: 24, label: 'Pages 1–24', first_label: 'Page 1' } }
+  const user = open('/invoices?review=true')
+  expect(await screen.findByText(/Unidentified record/)).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'Review' }))
+  await user.click(await screen.findByRole('button', { name: 'Exclude from invoices' }))
+  expect(await screen.findByText('Source section excluded.')).toBeVisible()
+  expect(router.state.location.search).toBe('?review=true')
+  await user.click(await screen.findByRole('button', { name: 'Excluded (1)' }))
+  await user.click(await screen.findByRole('link', { name: 'Review' }))
+  await user.click(await screen.findByRole('button', { name: 'Restore to invoices' }))
+  expect(await screen.findByText('Source section restored.')).toBeVisible()
+  expect(records[0].classification).toBe('invoice')
+})
+
+it('links live review checks, offers explicit amount corrections, and protects a dirty draft', async () => {
+  records[0].data.total = '0'
+  records[0].data.line_items = Array.from({ length: 28 }, () => ({ description: 'Service', quantity: '1', unit_price: '260', amount: '260' }))
+  const user = open('/invoices/' + first + '/edit')
+  expect(await screen.findByText('1–25 of 28')).toBeVisible()
+  expect(screen.getByRole('heading', { name: 'Line items (28)' })).toBeVisible()
+  const review = screen.getByRole('complementary', { name: 'Invoice review checklist' })
+  await user.click(within(review).getByRole('link', { name: /Total/ }))
+  expect(screen.getByLabelText('Total')).toHaveFocus()
+  expect(screen.getByLabelText('Total')).toHaveValue('0')
+  await user.click(screen.getByRole('button', { name: 'Use calculated total' }))
+  expect(screen.getByLabelText('Total')).toHaveValue('7862.40')
+  expect(within(review).queryByRole('link', { name: /Total/ })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('link', { name: 'Cancel' }))
+  await user.click(await screen.findByRole('button', { name: 'Keep editing' }))
+  expect(screen.getByLabelText('Total')).toHaveValue('7862.40')
+  await user.click(screen.getByRole('link', { name: 'Cancel' }))
+  await user.click(await screen.findByRole('button', { name: 'Discard changes' }))
+  expect(await screen.findByRole('heading', { name: 'Invoices' })).toBeVisible()
+})
+
+it('keeps the saved summary and edit action available when the PDF fails', async () => {
+  failPreview = true
+  open('/invoices/' + first + '/preview')
+  expect(await screen.findByRole('heading', { name: 'INV-1' })).toBeVisible()
+  expect(screen.getByText('Common Desk Supply')).toBeVisible()
+  expect(await screen.findByText('PDF request interrupted.')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Edit invoice' })).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Retry PDF' })).toBeVisible()
 })
 
 afterEach(() => {
@@ -93,8 +167,13 @@ it('searches and pages the register and shows an empty search', async () => {
   expect(within(row).getByText('Northline Care')).toBeVisible()
   expect(within(row).getByText('30 Nov 2026')).toBeVisible()
   expect(within(row).getByText('Needs review')).toBeVisible()
-  expect(within(row).getByText('$7,862.40')).toBeVisible()
+  expect(within(row).getByText('7,862.40 USD')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Next' }))
+  const last = await screen.findByText('Extra 23')
+  expect(last).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'Create invoice' }))
+  await user.click(await screen.findByRole('link', { name: 'Cancel' }))
+  expect(router.state.location.search).toBe('?offset=25')
   expect(await screen.findByText('Extra 23')).toBeVisible()
   await user.type(screen.getByRole('searchbox', { name: 'Search invoices' }), 'missing')
   await user.keyboard('{Enter}')
@@ -103,14 +182,14 @@ it('searches and pages the register and shows an empty search', async () => {
 
 it('filters to invoices needing review while preserving the account summary', async () => {
   const user = open()
-  expect(await screen.findByText('2 invoices · 1 needs review')).toBeVisible()
-  await user.click(screen.getByRole('button', { name: 'Needs review' }))
+  expect(await screen.findByRole('button', { name: 'All (2)' })).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Needs review (1)' }))
   await waitFor(() => expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
     url: root, params: expect.objectContaining({ review: true, offset: 0 }),
   })))
   expect(await screen.findByText('Consulting')).toBeVisible()
   expect(screen.queryByText('Hosting')).not.toBeInTheDocument()
-  expect(screen.getByText('2 invoices · 1 needs review')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'All (2)' })).toBeVisible()
 })
 
 it('creates an invoice with a line item', async () => {
@@ -118,15 +197,16 @@ it('creates an invoice with a line item', async () => {
   expect(await screen.findByRole('heading', { name: 'Create invoice' })).toBeVisible()
   expect(screen.getByLabelText('Issue date')).toHaveAttribute('type', 'date')
   expect(screen.getByLabelText('End date')).toHaveAttribute('type', 'date')
-  expect(screen.getByRole('heading', { name: 'Create invoice' }).parentElement).toContainElement(screen.getByRole('button', { name: 'Save invoice' }))
+  expect(screen.getByRole('button', { name: 'Save invoice' })).toBeVisible()
   expect(screen.queryByRole('searchbox', { name: 'Find a source document' })).not.toBeInTheDocument()
   await user.type(screen.getByLabelText('Invoice number'), 'CG-25')
+  await user.click(screen.getByRole('button', { name: 'Link source document' }))
   await user.type(screen.getByRole('combobox', { name: 'Source document' }), 'Receipt')
   await waitFor(() => expect(api.axiosApi).toHaveBeenCalledWith(expect.objectContaining({
     url: '/api/documents/', params: expect.objectContaining({ q: 'Receipt' }),
   })))
   await user.click(await screen.findByRole('option', { name: 'Receipt.pdf' }))
-  await user.click(screen.getByRole('button', { name: 'Add line item' }))
+  await user.click(screen.getByRole('button', { name: 'Add first line item' }))
   await user.type(screen.getByLabelText('Description 1'), 'Consulting')
   await user.click(screen.getByRole('button', { name: 'Save invoice' }))
   expect(await screen.findByText('Invoice created.')).toBeVisible()
@@ -193,7 +273,8 @@ it('previews the generated PDF and downloads the attachment', async () => {
   const click = vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
   const user = open()
   const row = await screen.findByRole('row', { name: /Consulting/ })
-  await user.click(within(row).getByText('30 Nov 2026'))
+  await user.click(within(row).getByRole('button', { name: /Invoice actions/ }))
+  await user.click(await screen.findByRole('menuitem', { name: 'Preview' }))
   expect(await screen.findByTitle('Invoice PDF')).toHaveAttribute('src', 'blob:invoice')
   expect(screen.queryByRole('button', { name: 'Save invoice' })).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Download PDF' }))

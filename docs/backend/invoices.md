@@ -2,7 +2,7 @@
 
 ## Goal and references
 
-Create an account-scoped invoice register and downloadable invoice PDFs. The completed project at `E:/Programming/Care Guilde` supplies the list, search, edit, delete and optional source document interactions. This project uses UUIDv7 identifiers and shares the extracted invoice model with the [Documents API](documents.md). The private [invoice section](../frontend/invoices.md) consumes this API. Preview and download render PDFs from the stored invoice fields, including for manual entries and invoices extracted from spreadsheets or images. The Documents API already serves original uploads.
+Create an account-scoped invoice register and downloadable invoice PDFs. The completed project at `E:/Programming/Care Guilde` supplies the list, search, edit, delete and optional source document interactions. This project uses UUIDv7 identifiers and shares the extracted invoice model with the [Documents API](documents.md). The private [invoice section](../frontend/invoices.md) consumes this API. Preview and download render PDFs from the stored invoice fields, including for manual entries and invoices extracted from spreadsheets or images. The [design review](../reviews/invoice-design-review.pdf) adds source classification and print improvements beyond the reference register.
 
 ## Routes and API contract
 
@@ -10,10 +10,10 @@ All endpoints require JWT or session authentication. The API returns 401 without
 
 | Method and path | Request | Success |
 | --- | --- | --- |
-| GET /api/invoices/ | Optional q, offset, limit and review (boolean, defaults to false) | 200 with count, total_count, review_count and results |
+| GET /api/invoices/ | Optional q, offset, limit, review and excluded. Both filters are booleans and default to false | 200 with count, total_count, review_count, excluded_count and results |
 | POST /api/invoices/ | Invoice fields below | 201 with the new invoice |
 | GET /api/invoices/{id}/ | None | 200 with the invoice |
-| PATCH /api/invoices/{id}/ | Invoice fields to change and current revision | 200 with the updated invoice and incremented revision |
+| PATCH /api/invoices/{id}/ | Invoice fields or classification to change and current revision | 200 with the updated invoice and incremented revision |
 | DELETE /api/invoices/{id}/ | None | 204 with an empty body |
 | POST /api/invoices/bulk-delete/ | ids, an array of 1–100 unique UUIDs | 204 with an empty body |
 | GET /api/invoices/{id}/preview/ | None | 200 application/pdf with inline disposition |
@@ -27,6 +27,11 @@ Extracted invoices retain their existing IDs and receive their source document's
 
 Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If any invoice is missing or belongs to another account, the request returns 404 without removing any records. Source documents are preserved.
 
+- Excluded sections are counted independently as `excluded_count`. Active account counts and the review filter exclude those sections. Search and pagination apply to the selected collection. With `excluded=true`, the excluded collection takes precedence.
+- List and detail expose `classification` (`unclassified`, `invoice`, `excluded`), nullable `document_kind`, and nullable `source_location` (`kind`, `start`, `end`, `label`, and `first_label`). Locations are derived from recorded extraction labels. Manual links and unrecognized locations use null.
+- PATCH accepts optional `classification` (`invoice` or `excluded`) with the existing revision. Only an owned extracted record with its original source can be classified. Invalid states or attempts to classify a manual record return 400. Stale revisions return 409. The migration initializes existing records as `unclassified`. Source changes clear extraction provenance and classification. A classification decision increments the revision and records a document event. Excluded sections remain retrievable and restorable. PDF endpoints return 404 for excluded sections.
+- Document detail reports `excluded_count` separately and its invoice results and comparison peers omit excluded records. The existing document detail endpoint also accepts an exact `source_label` (1–200 characters) to retrieve the first matching source unit using the existing source response shape, returning 404 for unknown labels.
+
 ## Acceptance criteria
 
 1. Authenticated users can list, search and page through their manual and extracted invoices. Other accounts' records and PDFs return 404.
@@ -36,8 +41,15 @@ Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If
 5. Preview and download return the same saved invoice as a PDF with billing parties, item columns, and totals. Line items and long values remain readable across multiple pages. Each endpoint uses its documented disposition.
 6. Bulk delete removes all requested owned invoices and preserves sources. Invalid, missing, or foreign IDs leave the selection intact.
 7. The register includes supplier and customer and returns account-scoped total and review counts. The review filter composes with search before pagination and invalid filter values return 400.
+8. An account can classify and restore an extracted section with its current revision. Counts and document details reflect the decision, both records and original uploads are preserved, and unowned or invalid decisions are rejected.
+9. PDF and spreadsheet locations identify their starting source. A PDF with multiple line-item pages repeats the invoice number and column headings, includes page numbers and a currency total, sets a document title, and omits the internal name.
 
 ## TODOs
+
+- [x] Verify AC8 with `test_classifies_extracted_sections_and_preserves_the_original`.
+- [x] Verify AC9 with `test_spreadsheet_location_is_cleared_when_source_changes` and `test_printed_pages_identify_the_invoice_and_omit_internal_name`.
+- [x] Add classification state, source metadata, document counts, and print layout.
+- [x] Run backend and deployed API checks for the redesign.
 
 - [x] Verify AC7 with the register API test and implement the review filter and counts.
 - [x] Verify AC1–AC2 with register, validation and ownership API tests.
@@ -51,6 +63,10 @@ Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If
 - [x] Implement bulk deletion and add its route to the Nginx smoke check.
 
 ## Verification
+
+- Red. Classification and source tests failed on the absent `source_location` field. The parsed PDF had an empty title.
+- Green. Django checks, migration drift check, 9 focused invoice API tests and all 33 backend tests passed.
+- The isolated production Compose stack served the register and invoice deep links through Nginx. Its worker processed the supplied 200-page Cedar Logistics report. Supplier search found `BOOK-2026-012` on pages 187–200 with 28 line items. Inline and attachment PDFs passed page heading, currency, metadata and cache assertions. Excluding pages 1–24 reduced the invoice count from 13 to 12, preserved the original and reversed on restore.
 
 - Review filter Red. The register response omitted the supplier field. Green. All 30 backend tests passed, with Django system checks and migration drift checks. Chromium received a successful review-filtered response from the live local API.
 

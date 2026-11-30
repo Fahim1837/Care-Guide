@@ -29,6 +29,11 @@ class Source(BaseModel):
 
 
 class Invoice(BaseModel):
+    class Classification(models.TextChoices):
+        UNCLASSIFIED = "unclassified", "Unclassified"
+        INVOICE = "invoice", "Invoice"
+        EXCLUDED = "excluded", "Excluded"
+
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     document = models.ForeignKey(Document, related_name="invoices", on_delete=models.CASCADE, null=True, blank=True)
     name = models.CharField(max_length=255, blank=True)
@@ -39,6 +44,7 @@ class Invoice(BaseModel):
     data = models.JSONField()
     issues = models.JSONField(default=list)
     review = models.BooleanField(default=False, db_index=True)
+    classification = models.CharField(max_length=12, choices=Classification, default=Classification.UNCLASSIFIED, db_index=True)
     revision = models.PositiveIntegerField(default=1)
     search_vector = models.JSONField(default=dict)
 

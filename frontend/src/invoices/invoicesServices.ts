@@ -1,9 +1,12 @@
 import { axiosApi, isAxiosError } from '@/lib/axiosApi'
 import { issueDate, type InvoiceFormValues } from './invoiceSchema'
+import type { DocumentKind } from '@/documents/documentsServices'
 
 type LineItem = InvoiceFormValues['data']['line_items'][number]
 type Header = Omit<InvoiceFormValues['data'], 'line_items'>
 type NullableFields<T> = { [K in keyof T]?: T[K] | null }
+export type InvoiceClassification = 'unclassified' | 'invoice' | 'excluded'
+export type SourceLocation = { kind: 'page' | 'row' | 'image'; start: number; end: number; label: string; first_label: string }
 
 export type InvoiceSummary = {
   id: string
@@ -12,7 +15,10 @@ export type InvoiceSummary = {
   end_date: string | null
   document_id: string | null
   document_name: string | null
+  document_kind: DocumentKind | null
   source: string
+  source_location: SourceLocation | null
+  classification: InvoiceClassification
   issues: string[]
   review: boolean
   revision: number
@@ -23,8 +29,8 @@ export type InvoiceRecord = InvoiceSummary & {
   data: NullableFields<Header> & { line_items?: NullableFields<LineItem>[] }
 }
 
-export type InvoicePage = { count: number; total_count: number; review_count: number; results: InvoiceSummary[] }
-export type InvoiceFilters = { q: string; offset: number; limit: number; review: boolean }
+export type InvoicePage = { count: number; total_count: number; review_count: number; excluded_count: number; results: InvoiceSummary[] }
+export type InvoiceFilters = { q: string; offset: number; limit: number; review: boolean; excluded: boolean }
 type InvoicePayload = Omit<InvoiceFormValues, 'end_date' | 'document_id' | 'data'> & {
   data: Omit<InvoiceFormValues['data'], 'invoice_date'> & { invoice_date?: string }
   end_date: string | null
@@ -61,19 +67,29 @@ export function deleteInvoices(selection: InvoiceDeletion) {
     : axiosApi<void>({ url: detailUrl(selection.id), method: 'DELETE' })
 }
 
+export function classifyInvoice(invoice: InvoiceRecord, classification: Exclude<InvoiceClassification, 'unclassified'>) {
+  return axiosApi<InvoiceRecord>({
+    url: detailUrl(invoice.id), method: 'PATCH', data: { classification, revision: invoice.revision },
+  })
+}
+
 export async function getInvoicePdf(id: string, action: 'preview' | 'download', signal?: AbortSignal) {
   const pdf = await axiosApi<Blob>({ url: `${detailUrl(id)}${action}/`, responseType: 'blob', signal })
   if (pdf.type !== 'application/pdf') throw new Error('The server did not return an invoice PDF.')
   return pdf
 }
 
+export function invoiceFilename(id: string, invoiceNumber?: string | null) {
+  const reference = invoiceNumber?.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || id
+  return `invoice-${reference}.pdf`
+}
+
 export async function downloadInvoicePdf(id: string, invoiceNumber?: string | null) {
   const pdf = await getInvoicePdf(id, 'download')
-  const reference = invoiceNumber?.replace(/[^a-zA-Z0-9_-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 80) || id
   const url = URL.createObjectURL(pdf)
   const link = document.createElement('a')
   link.href = url
-  link.download = `invoice-${reference}.pdf`
+  link.download = invoiceFilename(id, invoiceNumber)
   link.click()
   window.setTimeout(() => URL.revokeObjectURL(url), 1000)
 }

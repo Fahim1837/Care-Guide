@@ -1,10 +1,14 @@
+import re
+
 from rest_framework import serializers
 
 from documents.models import Invoice
+from documents.validation import SPREADSHEETS
 
 
 class InvoiceListQuerySerializer(serializers.Serializer):
     review = serializers.BooleanField(default=False)
+    excluded = serializers.BooleanField(default=False)
     q = serializers.CharField(max_length=200, allow_blank=True, default="")
     offset = serializers.IntegerField(min_value=0, max_value=100_000, default=0)
     limit = serializers.IntegerField(min_value=1, max_value=100, default=25)
@@ -56,16 +60,48 @@ class InvoiceWriteSerializer(serializers.Serializer):
 class InvoiceUpdateSerializer(InvoiceWriteSerializer):
     data = InvoiceDataSerializer(required=False)
     revision = serializers.IntegerField(min_value=1, max_value=2_147_483_647)
+    classification = serializers.ChoiceField(
+        choices=(Invoice.Classification.INVOICE, Invoice.Classification.EXCLUDED), required=False,
+    )
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
     document_name = serializers.CharField(source="document.name", default=None)
+    document_kind = serializers.CharField(source="document.kind", default=None)
+    source_location = serializers.SerializerMethodField()
+
+    def get_source_location(self, invoice):
+        if not invoice.document_id:
+            return None
+        source = invoice.source
+        document_kind = invoice.document.kind
+        if document_kind == "pdf":
+            match = re.fullmatch(r"Page (?P<start>[1-9]\d*)(?: – Page (?P<end>[1-9]\d*))?", source)
+            kind, prefix = "page", "Page"
+        elif document_kind in SPREADSHEETS:
+            match = re.fullmatch(r"(?P<sheet>.+?) · row (?P<start>[1-9]\d*)(?: – (?P=sheet) · row (?P<end>[1-9]\d*))?", source)
+            kind, prefix = "row", "Row"
+        else:
+            match = re.fullmatch(r"Image (?P<start>[1-9]\d*)(?: – Image (?P<end>[1-9]\d*))?", source)
+            kind, prefix = "image", "Image"
+        if not match:
+            return None
+        start, end = int(match["start"]), int(match["end"] or match["start"])
+        if end < start:
+            return None
+        label = f"{prefix} {start}" if start == end else f"{prefix}s {start}–{end}"
+        if kind == "row":
+            label = f"{match['sheet']} · {label}"
+        return {
+            "kind": kind, "start": start, "end": end, "label": label,
+            "first_label": source[:match.end("start")],
+        }
 
     class Meta:
         model = Invoice
         fields = (
             "id", "name", "purchase_order", "end_date", "document_id", "document_name",
-            "source", "data", "issues", "review", "revision",
+            "source", "source_location", "document_kind", "data", "issues", "review", "revision", "classification",
         )
 
 

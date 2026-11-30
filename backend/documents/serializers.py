@@ -39,6 +39,10 @@ class SourcePositionSerializer(serializers.Serializer):
     source = serializers.IntegerField(min_value=1, max_value=2_147_483_647)
 
 
+class SourceLabelSerializer(serializers.Serializer):
+    source_label = serializers.CharField(max_length=200)
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     created = serializers.DateTimeField(source="created_at")
     invoice_count = serializers.IntegerField(default=None)

@@ -55,6 +55,7 @@ export type ExtractedInvoice = {
 }
 export type DocumentDetail = DocumentSummary & {
   source_count: number
+  excluded_count?: number
   invoices: ExtractedInvoice[]
   events: { kind: string; created: string; message: string; details: Record<string, unknown> }[]
 }
@@ -93,16 +94,22 @@ export function getDocument(id: string, offset: number, limit: number, signal: A
   return axiosApi<DocumentDetail>({ url: detail(id), params: { offset, limit }, signal })
 }
 
-export function getDocumentSource(id: string, source: number, signal: AbortSignal) {
-  return axiosApi<DocumentSource>({ url: detail(id), params: { source }, signal })
+export function getDocumentSource(id: string, source: number | string, signal: AbortSignal) {
+  return axiosApi<DocumentSource>({
+    url: detail(id), params: typeof source === 'number' ? { source } : { source_label: source }, signal,
+  })
 }
 
 export function retryDocument(id: string) {
   return axiosApi<DocumentSummary>({ url: `${detail(id)}retry/`, method: 'POST' })
 }
 
+export function getDocumentFile(id: string, signal?: AbortSignal) {
+  return axiosApi<Blob>({ url: `${detail(id)}file/`, responseType: 'blob', signal })
+}
+
 export async function downloadDocument(id: string, name: string) {
-  const file = await axiosApi<Blob>({ url: `${detail(id)}file/`, responseType: 'blob' })
+  const file = await getDocumentFile(id)
   const objectUrl = URL.createObjectURL(file)
   const link = document.createElement('a')
   link.href = objectUrl

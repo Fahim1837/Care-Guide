@@ -1,8 +1,8 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { listDocuments } from '@/documents/documentsServices'
+import { getDocumentFile, listDocuments } from '@/documents/documentsServices'
 import {
-  deleteInvoices, downloadInvoicePdf, getInvoice, getInvoicePdf, listInvoices, saveInvoice,
-  type InvoiceFilters, type InvoiceRecord,
+  classifyInvoice, deleteInvoices, downloadInvoicePdf, getInvoice, getInvoicePdf, listInvoices, saveInvoice,
+  type InvoiceClassification, type InvoiceFilters, type InvoiceRecord,
 } from './invoicesServices'
 import type { InvoiceFormValues } from './invoiceSchema'
 
@@ -43,6 +43,29 @@ export function useDeleteInvoices() {
   return useMutation({
     mutationFn: deleteInvoices,
     onSuccess: () => client.invalidateQueries({ queryKey: invoiceKey }),
+  })
+}
+
+export function useClassifyInvoice() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ record, classification }: {
+      record: InvoiceRecord; classification: Exclude<InvoiceClassification, 'unclassified'>
+    }) => classifyInvoice(record, classification),
+    onSuccess: async () => {
+      await Promise.all([
+        client.invalidateQueries({ queryKey: invoiceKey }),
+        client.invalidateQueries({ queryKey: ['documents'] }),
+      ])
+    },
+  })
+}
+
+export function useInvoiceSourcePdf(id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ['documents', 'source-file', id], enabled,
+    queryFn: ({ signal }) => getDocumentFile(id, signal),
+    gcTime: 0,
   })
 }
 

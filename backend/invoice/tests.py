@@ -3,7 +3,7 @@ from django.contrib.auth import get_user_model
 from django.urls import reverse
 from rest_framework.test import APITestCase
 
-from documents.models import Document, Invoice
+from documents.models import Document, Invoice, Source
 
 
 class InvoiceAPITests(APITestCase):
@@ -114,6 +114,71 @@ class InvoiceAPITests(APITestCase):
             self.assertIn("AMOUNT", text)
             rendered_text.append(text)
         self.assertEqual(*rendered_text)
+
+    def test_classifies_extracted_sections_and_preserves_the_original(self):
+        self.client.force_authenticate(self.owner)
+        report = Document.objects.create(owner=self.owner, name="Report.pdf", kind="pdf", status="completed")
+        section = self.create(document_id=str(report.pk), data={}).data
+        active = self.create().data
+        Invoice.objects.filter(pk=section["id"]).update(source="Page 1 – Page 24")
+        Source.objects.create(document=report, position=1, label="Page 1", text="Report index")
+        detail = self.route("detail", section["id"])
+        document = reverse("documents-detail", args=[report.pk])
+        page = self.client.get(self.route(), {"review": "true"}).data
+        row = next(row for row in page["results"] if row["id"] == section["id"])
+        self.assertEqual(row["source_location"], {
+            "kind": "page", "start": 1, "end": 24, "label": "Pages 1–24", "first_label": "Page 1",
+        })
+        self.assertEqual(self.client.get(document, {"source_label": "Page 1"}).data["text"], "Report index")
+        payload = {"classification": "excluded", "revision": section["revision"]}
+        self.assertEqual(self.client.patch(self.route("detail", active["id"]), payload, format="json").status_code, 400)
+        self.client.force_authenticate(self.other)
+        self.assertEqual(self.client.patch(detail, payload, format="json").status_code, 404)
+        self.client.force_authenticate(self.owner)
+        excluded = self.client.patch(detail, payload, format="json")
+        self.assertEqual(excluded.status_code, 200)
+        self.assertEqual(excluded.data["classification"], "excluded")
+        self.assertEqual(self.client.patch(detail, payload, format="json").status_code, 409)
+        page = self.client.get(self.route()).data
+        self.assertEqual((page["total_count"], page["review_count"], page["excluded_count"]), (1, 1, 1))
+        self.assertEqual(self.client.get(self.route(), {"excluded": "true"}).data["results"][0]["id"], section["id"])
+        original = self.client.get(document).data
+        self.assertEqual((original["invoice_count"], original["excluded_count"], original["invoices"]), (0, 1, []))
+        self.assertEqual(self.client.get(self.route("preview", section["id"])).status_code, 404)
+        restored = self.client.patch(detail, {"classification": "invoice", "revision": excluded.data["revision"]}, format="json")
+        self.assertEqual(restored.data["classification"], "invoice")
+        self.assertEqual(self.client.get(self.route(), {"review": True}).data["count"], 2)
+
+    def test_spreadsheet_location_is_cleared_when_source_changes(self):
+        self.client.force_authenticate(self.owner)
+        linked = self.create(document_id=str(self.source.pk)).data
+        Invoice.objects.filter(pk=linked["id"]).update(source="Sheet · row 9 – Sheet · row 12")
+        detail = self.route("detail", linked["id"])
+        location = self.client.get(detail).data["source_location"]
+        self.assertEqual((location["kind"], location["start"], location["end"], location["first_label"]),
+                         ("row", 9, 12, "Sheet · row 9"))
+        unlinked = self.client.patch(detail, {"document_id": None, "revision": linked["revision"]}, format="json")
+        self.assertIsNone(unlinked.data["source_location"])
+        self.assertEqual(unlinked.data["source"], "Manual entry")
+
+    def test_printed_pages_identify_the_invoice_and_omit_internal_name(self):
+        self.client.force_authenticate(self.owner)
+        created = self.create(name="Private workspace label", data={
+            "invoice_number": "BOOK-2026-012", "currency": "USD", "subtotal": "7280", "tax": "582.4",
+            "total": "7862.4", "line_items": [{"description": f"Training materials lot {i}"} for i in range(28)],
+        })
+        response = self.client.get(self.route("download", created.data["id"]))
+        with pymupdf.open(stream=response.content, filetype="pdf") as pdf:
+            self.assertGreater(pdf.page_count, 1)
+            self.assertEqual(pdf.metadata["title"], "BOOK-2026-012")
+            self.assertIn("7,862.40 USD", pdf[0].get_text())
+            for index, page in enumerate(pdf, 1):
+                page_text = page.get_text()
+                self.assertNotIn("Private workspace label", page_text)
+                for value in ("BOOK-2026-012", "DESCRIPTION", "QTY", "UNIT PRICE", "AMOUNT",
+                              f"Page {index} of {pdf.page_count}"):
+                    self.assertIn(value, page_text)
+            self.assertIn("7,862.40 USD", pdf[-1].get_text())
 
     def test_pdf_preserves_long_values_in_narrow_columns(self):
         self.client.force_authenticate(self.owner)

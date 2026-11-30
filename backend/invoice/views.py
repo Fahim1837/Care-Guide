@@ -8,6 +8,7 @@ from django.utils.decorators import method_decorator
 from django.utils.http import content_disposition_header
 from django.views.decorators.cache import never_cache
 from rest_framework import status
+from rest_framework.exceptions import ValidationError
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
@@ -61,8 +62,15 @@ class InvoiceViewSet(ViewSet):
         offset = payload.validated_data["offset"]
         limit = payload.validated_data["limit"]
         records = self.invoices()
-        counts = records.aggregate(total_count=Count("pk"), review_count=Count("pk", filter=Q(review=True)))
-        if payload.validated_data["review"]:
+        excluded = Q(classification=Invoice.Classification.EXCLUDED)
+        counts = records.aggregate(
+            total_count=Count("pk", filter=~excluded),
+            review_count=Count("pk", filter=~excluded & Q(review=True)),
+            excluded_count=Count("pk", filter=excluded),
+        )
+        showing_excluded = payload.validated_data["excluded"]
+        records = records.filter(excluded if showing_excluded else ~excluded)
+        if payload.validated_data["review"] and not showing_excluded:
             records = records.filter(review=True)
         records = records.order_by("-created_at", "-id")
         if query:
@@ -101,13 +109,24 @@ class InvoiceViewSet(ViewSet):
             if not updated:
                 return Response({"error": "This invoice has changed. Reload before editing."}, status=409)
             self.source_document(attributes)
+            document_changed = "document" in attributes and getattr(attributes["document"], "pk", None) != invoice.document_id
+            if "classification" in attributes and (document_changed or not invoice.document_id or invoice.source == "Manual entry"):
+                raise ValidationError({"classification": ["Classification requires the original extracted source."]})
+            if document_changed:
+                attributes.update(source="Manual entry", classification=Invoice.Classification.UNCLASSIFIED)
             before = invoice.data
-            save_invoice(invoice, attributes)
+            classification = attributes.get("classification")
+            if set(attributes) == {"classification"}:
+                invoice.classification = classification
+                invoice.save(update_fields=["classification", "updated_at"])
+            else:
+                save_invoice(invoice, attributes)
             if invoice.document_id:
                 Event.objects.create(
                     document_id=invoice.document_id,
-                    kind="corrected",
-                    details={"invoice_id": str(invoice.pk), "before": before, "after": invoice.data},
+                    kind="classified" if classification else "corrected",
+                    details={"invoice_id": str(invoice.pk), "classification": classification} if classification else
+                    {"invoice_id": str(invoice.pk), "before": before, "after": invoice.data},
                 )
         return Response(InvoiceSerializer(invoice).data)
 
@@ -137,7 +156,7 @@ class InvoiceViewSet(ViewSet):
         return self.pdf_response(invoice_id, attachment=True)
 
     def pdf_response(self, invoice_id, *, attachment):
-        invoice = get_object_or_404(self.invoices(), pk=invoice_id)
+        invoice = get_object_or_404(self.invoices().exclude(classification=Invoice.Classification.EXCLUDED), pk=invoice_id)
         reference = re.sub(r"[^a-zA-Z0-9_-]+", "-", invoice.data.get("invoice_number") or "").strip("-")[:80] or str(invoice.pk)
         return HttpResponse(
             render_invoice(invoice),

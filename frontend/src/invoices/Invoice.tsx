@@ -1,6 +1,6 @@
 import { Download, FileText, MoreHorizontal, Pencil, Plus, Search, Trash2 } from 'lucide-react'
 import { useState } from 'react'
-import { Link, useLocation, useNavigate } from 'react-router-dom'
+import { Link, useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
 import DeleteConfirmation from '@/components/ui/delete-confirmation'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
@@ -8,30 +8,29 @@ import { Input } from '@/components/ui/input'
 import { invoiceEditPath, invoicePreviewPath, routes } from '@/lib/routes'
 import { invoiceError, type InvoiceDeletion, type InvoiceSummary } from './invoicesServices'
 import { useDeleteInvoices, useDownloadInvoice, useInvoices } from './useInvoices'
-import { issueDate } from './invoiceSchema'
+import { formatInvoiceDate, formatInvoiceTotal, invoiceName, invoicePageClass, invoiceSourcePath, missingValue } from './invoicePresentation'
 
 const pageSize = 25
 const maxOffset = 100_000
-const cell = 'px-4 py-3'
-const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' })
-const shortDate = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC' })
+const cell = 'min-w-0 wrap-anywhere xl:px-3 xl:py-3.5'
 
-function formatDate(value?: string | null) {
-  return value && issueDate.safeParse(value).success ? shortDate.format(new Date(value)) : value || '—'
-}
-
-function InvoiceActions({ invoice, onDelete }: { invoice: InvoiceSummary; onDelete: () => void }) {
+function InvoiceActions({ invoice, search, onDelete }: { invoice: InvoiceSummary; search: string; onDelete: () => void }) {
   const navigate = useNavigate()
   const download = useDownloadInvoice(invoice.id, invoice.data.invoice_number)
   return (
     <div onClick={(event) => event.stopPropagation()}>
       <DropdownMenu>
-        <DropdownMenuTrigger render={<Button variant="ghost" size="icon" aria-label={`Invoice actions for ${invoiceName(invoice)}`} />}>
+        <DropdownMenuTrigger render={<Button className="size-10" variant="ghost" size="icon" aria-label={`Invoice actions for ${invoiceName(invoice)}`} />}>
           <MoreHorizontal aria-hidden="true" />
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" className="min-w-36">
-          <DropdownMenuItem onClick={() => void navigate(invoiceEditPath(invoice.id))}><Pencil aria-hidden="true" /> Edit</DropdownMenuItem>
-          <DropdownMenuItem disabled={download.isPending} onClick={() => download.mutate()}><Download aria-hidden="true" /> Download PDF</DropdownMenuItem>
+          <DropdownMenuItem onClick={() => void navigate(invoiceEditPath(invoice.id) + search)}><Pencil aria-hidden="true" /> {invoice.review || invoice.classification === 'excluded' ? 'Open review' : 'Edit'}</DropdownMenuItem>
+          {invoice.classification !== 'excluded' && <DropdownMenuItem onClick={() => void navigate(invoicePreviewPath(invoice.id) + search)}>
+            <FileText aria-hidden="true" /> Preview
+          </DropdownMenuItem>}
+          {invoice.classification !== 'excluded' && <DropdownMenuItem disabled={download.isPending} onClick={() => download.mutate()}>
+            <Download aria-hidden="true" /> Download PDF
+          </DropdownMenuItem>}
           <DropdownMenuItem variant="destructive" onClick={onDelete}><Trash2 aria-hidden="true" /> Delete</DropdownMenuItem>
         </DropdownMenuContent>
       </DropdownMenu>
@@ -40,41 +39,40 @@ function InvoiceActions({ invoice, onDelete }: { invoice: InvoiceSummary; onDele
   )
 }
 
-function formatTotal({ total, currency }: InvoiceSummary['data']) {
-  if (!total) return '—'
-  if (currency?.trim().toUpperCase() !== 'USD') return [total, currency].filter(Boolean).join(' ')
-  const amount = total.trim().replace(/^USD\s*|\s*USD$/gi, '').replace(/^\$/, '')
-  if (/^-?(?:\d+|\d{1,3}(?:,\d{3})+)(?:\.\d+)?$/.test(amount)) {
-    return dollars.format(Number(amount.replaceAll(',', '')))
-  }
-  return amount
-}
-
-function invoiceName(invoice: InvoiceSummary) {
-  return invoice.name || invoice.data.invoice_number || 'Unnamed invoice'
-}
-
 export default function Invoice() {
-  const [search, setSearch] = useState('')
-  const [q, setQuery] = useState('')
-  const [review, setReview] = useState(false)
-  const [offset, setOffset] = useState(0)
-  const [selection, setSelection] = useState<string[]>([])
+  const [params, setParams] = useSearchParams()
+  const q = params.get('q')?.trim().slice(0, 200) ?? ''
+  const excluded = params.get('excluded') === 'true'
+  const review = !excluded && params.get('review') === 'true'
+  const requestedOffset = Number(params.get('offset'))
+  const offset = Number.isInteger(requestedOffset) && requestedOffset >= 0 && requestedOffset <= maxOffset ? requestedOffset : 0
+  const [selected, setSelected] = useState<{ key: string; ids: string[] }>()
   const [confirmation, setConfirmation] = useState<{ request: InvoiceDeletion; label: string }>()
   const [removed, setRemoved] = useState('')
   const location = useLocation()
   const navigate = useNavigate()
   const saved = (location.state as { invoiceNotice?: string } | null)?.invoiceNotice
-  const invoices = useInvoices({ q, offset, limit: pageSize, review })
+  const selection = selected?.key === location.key ? selected.ids : []
+  const invoices = useInvoices({ q, offset, limit: pageSize, review, excluded })
   const deletion = useDeleteInvoices()
   const page = invoices.data?.results ?? []
   const count = invoices.data?.count ?? 0
   const selectedIds = page.filter(({ id }) => selection.includes(id)).map(({ id }) => id)
   const allSelected = page.length > 0 && page.length === selectedIds.length
 
-  function changePage(next: number) {
-    setOffset(next)
+  function setSelection(ids: string[]) {
+    setSelected({ key: location.key, ids })
+  }
+
+  function updateRegister(next: { q?: string; offset?: number; filter?: 'all' | 'review' | 'excluded' }) {
+    const search = new URLSearchParams()
+    const value = next.q ?? q
+    const filter = next.filter ?? (excluded ? 'excluded' : review ? 'review' : 'all')
+    if (value) search.set('q', value)
+    if (filter !== 'all') search.set(filter, 'true')
+    if (next.offset) search.set('offset', String(next.offset))
     setSelection([])
+    setParams(search)
   }
 
   async function confirmDelete() {
@@ -88,23 +86,18 @@ export default function Invoice() {
       return
     }
     setConfirmation(undefined)
-    setSelection((previous) => previous.filter((id) => !ids.includes(id)))
+    setSelection(selection.filter((id) => !ids.includes(id)))
     if (offset >= nextCount && offset > 0) {
-      changePage(Math.max(0, Math.floor((nextCount - 1) / pageSize) * pageSize))
+      updateRegister({ offset: Math.max(0, Math.floor((nextCount - 1) / pageSize) * pageSize) })
     }
     setRemoved(ids.length === 1 ? 'Invoice deleted.' : `${ids.length} invoices deleted.`)
   }
 
   return (
-    <section className="space-y-6 sm:px-2 lg:px-5 lg:pt-2">
-      <div className="flex flex-wrap items-end justify-between gap-4">
-        <div>
-          <h1 className="text-2xl font-semibold tracking-tight">Invoices</h1>
-          {invoices.data && <p className="mt-1 text-sm text-muted-foreground">
-            {invoices.data.total_count} {invoices.data.total_count === 1 ? 'invoice' : 'invoices'} · {invoices.data.review_count} needs review
-          </p>}
-        </div>
-        <Button size="lg" nativeButton={false} role="link" render={<Link to={routes.invoiceNew} />}>
+    <section className={invoicePageClass}>
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <h1 className="text-3xl font-semibold tracking-tight">Invoices</h1>
+        <Button size="lg" nativeButton={false} role="link" render={<Link to={routes.invoiceNew + location.search} />}>
           <Plus aria-hidden="true" /> Create invoice
         </Button>
       </div>
@@ -113,25 +106,33 @@ export default function Invoice() {
           {removed || saved}
         </p>
       )}
-      <div className="overflow-hidden rounded-xl border bg-card text-card-foreground">
+      <div className="rounded-xl border bg-card text-card-foreground">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="flex gap-1" role="group" aria-label="Filter invoices">
-            {[{ value: false, label: 'All' }, { value: true, label: 'Needs review' }].map(({ value, label }) => (
-              <Button key={label} variant={review === value ? 'secondary' : 'ghost'} aria-pressed={review === value}
-                className={review === value ? 'text-primary' : undefined}
-                onClick={() => { setReview(value); changePage(0) }}>
-                {label}
+            {([
+              { value: 'all', label: 'All', active: !review && !excluded, count: invoices.data?.total_count },
+              { value: 'review', label: 'Needs review', active: review, count: invoices.data?.review_count },
+              { value: 'excluded', label: 'Excluded', active: excluded, count: invoices.data?.excluded_count },
+            ] as const).map(({ value, label, active, count: filterCount }) => (
+              <Button key={label} variant={active ? 'secondary' : 'ghost'} aria-pressed={active}
+                className={active ? 'h-10 text-primary' : 'h-10'}
+                onClick={() => updateRegister({ filter: value })}>
+                {label}{filterCount !== undefined && ` (${filterCount})`}
               </Button>
             ))}
           </div>
-          <form className="relative w-full sm:max-w-64" onSubmit={(event) => {
+          <form className="flex w-full flex-wrap items-center gap-2 sm:w-auto" onSubmit={(event) => {
             event.preventDefault()
-            setQuery(search.trim())
-            changePage(0)
+            const search = new FormData(event.currentTarget).get('q')
+            updateRegister({ q: typeof search === 'string' ? search.trim() : '' })
           }}>
-            <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
-            <Input type="search" aria-label="Search invoices" placeholder="Search invoices" className="pl-8" value={search}
-              maxLength={200} onChange={(event) => setSearch(event.target.value)} />
+            <div className="relative min-w-0 flex-1">
+              <Search aria-hidden="true" className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" />
+              <Input key={q} type="search" name="q" aria-label="Search invoices" placeholder="Search invoices" className="h-10 pl-8 sm:w-56"
+                defaultValue={q} maxLength={200} />
+            </div>
+            <Button type="submit" variant="outline" className="h-10">Search</Button>
+            {q && invoices.isSuccess && <span role="status" className="text-sm text-muted-foreground">{count} {count === 1 ? 'result' : 'results'}</span>}
           </form>
           {selectedIds.length > 0 && (
             <Button variant="destructive" onClick={() => {
@@ -152,71 +153,92 @@ export default function Invoice() {
         {invoices.isSuccess && page.length === 0 && (
           <div className="flex flex-col items-center gap-3 border-t px-4 py-14 text-center text-sm text-muted-foreground">
             <FileText aria-hidden="true" className="size-7" />
-            <p>{offset > 0 ? 'No invoices on this page.' : q ? 'No matching invoices.' : review ? 'No invoices need review.' : 'No invoices yet.'}</p>
-            {offset || q || review
-              ? <Button variant="outline" onClick={() => { setSearch(''); setQuery(''); setReview(false); changePage(0) }}>Show all invoices</Button>
-              : <Link to={routes.invoiceNew} className="font-medium text-primary underline-offset-4 hover:underline">Create your first invoice</Link>}
+            <p>{offset > 0 ? 'No records on this page.' : q ? 'No matching invoices.' : excluded ? 'No excluded source sections.' : review ? 'No invoices need review.' : 'No invoices yet.'}</p>
+            {offset || q || review || excluded
+              ? <Button variant="outline" onClick={() => updateRegister({ q: '', filter: 'all' })}>Show all invoices</Button>
+              : <Link to={routes.invoiceNew + location.search} className="font-medium text-primary underline-offset-4 hover:underline">Create your first invoice</Link>}
           </div>
         )}
         {invoices.isSuccess && page.length > 0 && (
-          <div className="overflow-x-auto border-t">
-            <table className="w-full min-w-[42rem] text-left text-sm">
+          <div className="border-t">
+            <table role="table" className="w-full text-left text-sm max-xl:block xl:table-fixed">
               <caption className="sr-only">Invoice register</caption>
-              <thead className="bg-muted/60 text-sm text-foreground [&_th]:font-bold">
+              <thead role="rowgroup" className="bg-muted/60 text-sm text-foreground max-xl:block [&_th]:font-bold">
                 <tr>
-                  <th scope="col" className={cell}>
+                  <th scope="col" className="w-11 p-2.5">
                     <input type="checkbox" aria-label="Select all invoices on this page" checked={allSelected}
                       ref={(element) => { if (element) element.indeterminate = !allSelected && selectedIds.length > 0 }}
-                      className="size-4 accent-primary"
+                      className="size-5 accent-primary"
                       onChange={(event) => setSelection(event.target.checked ? page.map(({ id }) => id) : [])} />
                   </th>
-                  <th scope="col" className={cell}>Invoice</th>
-                  <th scope="col" className={cell}>Customer / Supplier</th>
-                  <th scope="col" className={cell}>Issue date</th>
-                  <th scope="col" className={cell + ' text-right'}>Total</th>
-                  <th scope="col" className="w-14"><span className="sr-only">Actions</span></th>
+                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[19%]'}>Invoice</th>
+                  <th scope="col" className={cell + ' max-xl:sr-only'}>Supplier</th>
+                  <th scope="col" className={cell + ' max-xl:sr-only'}>Customer</th>
+                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[16%]'}>Source</th>
+                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[12%]'}>Issue date</th>
+                  <th scope="col" className={cell + ' max-xl:sr-only xl:w-[15%]'}>Review</th>
+                  <th scope="col" className={cell + ' text-right max-xl:sr-only xl:w-[13%]'}>Total</th>
+                  <th scope="col" className="w-12 max-xl:sr-only"><span className="sr-only">Actions</span></th>
+                  <td className="text-xs text-muted-foreground xl:hidden" aria-hidden="true">Select all on this page</td>
                 </tr>
               </thead>
-              <tbody className="divide-y">
-                {page.map((invoice) => (
-                  <tr key={invoice.id} className="cursor-pointer align-middle transition-colors hover:bg-muted/40"
+              <tbody role="rowgroup" className="divide-y max-xl:block">
+                {page.map((invoice) => {
+                  const flagged = invoice.review || invoice.classification === 'excluded'
+                  const edit = invoiceEditPath(invoice.id) + location.search
+                  const target = flagged ? edit : invoicePreviewPath(invoice.id) + location.search
+                  const source = invoiceSourcePath(invoice)
+                  return (
+                  <tr role="row" key={invoice.id} className="cursor-pointer align-middle transition-colors hover:bg-muted/40 max-xl:grid max-xl:grid-cols-[1.75rem_minmax(0,1fr)_minmax(0,0.85fr)_2.25rem] max-xl:items-start max-xl:gap-x-2 max-xl:gap-y-2 max-xl:px-3 max-xl:py-3"
                     onClick={(event) => {
-                      if (!(event.target as Element).closest('a, button, input')) void navigate(invoicePreviewPath(invoice.id))
+                      if (!(event.target as Element).closest('a, button, input, label')) void navigate(target)
                     }}>
-                    <td className={cell + ' w-12'}>
+                    <td role="cell" className="lg:px-2.5">
+                      <label className="flex h-8 cursor-pointer items-center">
                       <input type="checkbox" aria-label={`Select ${invoiceName(invoice)}`} checked={selection.includes(invoice.id)}
-                        className="size-4 accent-primary"
+                        className="size-5 accent-primary"
                         onChange={(event) => setSelection(event.target.checked
                           ? [...selection, invoice.id] : selection.filter((id) => id !== invoice.id))} />
+                      </label>
                     </td>
-                    <th scope="row" className={cell + ' max-w-56 break-words'}>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
-                        <Link to={invoicePreviewPath(invoice.id)} className="font-semibold text-primary hover:underline">
-                          {invoice.data.invoice_number || invoiceName(invoice)}
-                        </Link>
-                        {invoice.review && <span className="rounded-full bg-amber-100 px-2 py-0.5 text-xs font-semibold text-amber-900 dark:bg-amber-900/50 dark:text-amber-200">Needs review</span>}
-                      </div>
+                    <th scope="row" role="rowheader" className={cell + ' max-xl:pt-1.5'}>
+                      <Link to={target} className="font-semibold text-primary hover:underline">{invoiceName(invoice)}</Link>
                       {invoice.name && invoice.data.invoice_number && invoice.name !== invoice.data.invoice_number && (
                         <span className="block text-xs font-normal text-muted-foreground">{invoice.name}</span>
                       )}
-                      {invoice.document_name && <span className="block truncate text-xs font-normal text-muted-foreground" title={invoice.document_name}>{invoice.document_name}</span>}
+                      {invoice.purchase_order && <span className="block text-xs font-normal text-muted-foreground">PO {invoice.purchase_order}</span>}
                     </th>
-                    <td className={cell + ' max-w-40 break-words'}>
-                      {invoice.data.customer || invoice.data.supplier || '—'}
-                      {invoice.purchase_order && <span className="block text-xs text-muted-foreground">PO {invoice.purchase_order}</span>}
+                    <td role="cell" className={cell + ' max-xl:col-start-2 max-xl:row-start-2'}>
+                      <span className="block text-xs text-muted-foreground xl:hidden">Supplier</span>{invoice.data.supplier || missingValue}
                     </td>
-                    <td className={cell + ' whitespace-nowrap text-muted-foreground'}>{formatDate(invoice.data.invoice_date)}</td>
-                    <td className={cell + ' max-w-32 break-words text-right font-semibold tabular-nums'}>
-                      {formatTotal(invoice.data)}
+                    <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-2'}>
+                      <span className="block text-xs text-muted-foreground xl:hidden">Customer</span>{invoice.data.customer || missingValue}
                     </td>
-                    <td className="px-3 py-2">
-                      <InvoiceActions invoice={invoice} onDelete={() => {
+                    <td role="cell" className={cell + ' text-xs max-xl:col-span-3 max-xl:col-start-2 max-xl:row-start-4'}>
+                      {source ? <Link to={source} className="text-primary hover:underline">
+                        <span className="block font-medium">{invoice.document_name || 'Source document'}</span>
+                        {invoice.source_location?.label && <span className="text-muted-foreground">{invoice.source_location.label}</span>}
+                      </Link> : <span className="text-muted-foreground">Manual entry</span>}
+                    </td>
+                    <td role="cell" className={cell + ' text-muted-foreground max-xl:col-start-2 max-xl:row-start-3'}>{formatInvoiceDate(invoice.data.invoice_date)}</td>
+                    <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-3'}>
+                      {flagged ? <div className="space-y-1">
+                        <Link to={edit} className="inline-flex min-h-8 items-center rounded-md bg-amber-100 px-2 font-semibold text-amber-950 hover:underline dark:bg-amber-900/50 dark:text-amber-200">Review</Link>
+                        <p className="text-xs text-muted-foreground">{invoice.classification === 'excluded' ? 'Excluded source section' : invoice.issues[0] || 'Needs review'}</p>
+                      </div> : <span className="text-xs text-muted-foreground">No issues flagged</span>}
+                    </td>
+                    <td role="cell" className={cell + ' text-right font-semibold tabular-nums max-xl:col-start-3 max-xl:row-start-1 max-xl:pt-1.5'}>
+                      {formatInvoiceTotal(invoice.data)}
+                    </td>
+                    <td role="cell" className="max-xl:col-start-4 max-xl:row-start-1 xl:pr-1">
+                      <InvoiceActions invoice={invoice} search={location.search} onDelete={() => {
                         deletion.reset()
                         setConfirmation({ request: { id: invoice.id }, label: `Delete ${invoiceName(invoice)}?` })
                       }} />
                     </td>
                   </tr>
-                ))}
+                  )
+                })}
               </tbody>
             </table>
           </div>
@@ -227,9 +249,9 @@ export default function Invoice() {
               {page.length > 0 ? `${offset + 1}–${offset + page.length} of ${count}` : `0 of ${count}`}
             </span>
             <div className="flex gap-2">
-              <Button variant="outline" disabled={offset === 0} onClick={() => changePage(offset - pageSize)}>Previous</Button>
+              <Button variant="outline" disabled={offset === 0} onClick={() => updateRegister({ offset: Math.max(0, offset - pageSize) })}>Previous</Button>
               <Button variant="outline" disabled={offset + pageSize >= count || offset >= maxOffset}
-                onClick={() => changePage(offset + pageSize)}>Next</Button>
+                onClick={() => updateRegister({ offset: offset + pageSize })}>Next</Button>
             </div>
           </div>
         )}
