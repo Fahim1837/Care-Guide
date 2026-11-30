@@ -1,3 +1,133 @@
-from django.shortcuts import render
+import re
 
-# Create your views here.
+from django.db import transaction
+from django.db.models import F, Q
+from django.http import HttpResponse
+from django.shortcuts import get_object_or_404
+from django.utils.decorators import method_decorator
+from django.utils.http import content_disposition_header
+from django.views.decorators.cache import never_cache
+from rest_framework import status
+from rest_framework.response import Response
+from rest_framework.viewsets import ViewSet
+
+from documents.extraction import normalize
+from documents.models import Document, Event, Invoice
+from documents.validation import checks, identity, invoice_vector
+
+from .pdf import render_invoice
+from .serializers import (
+    InvoiceListQuerySerializer,
+    InvoiceListSerializer,
+    InvoiceSerializer,
+    InvoiceUpdateSerializer,
+    InvoiceWriteSerializer,
+)
+
+
+def save_invoice(invoice, attributes):
+    data = normalize({**invoice.data, **attributes.pop("data", {})})
+    for field, value in attributes.items():
+        setattr(invoice, field, value)
+    invoice.data = data
+    invoice.issues = checks(data)
+    invoice.review = bool(invoice.issues)
+    invoice.identity = identity(data)
+    invoice.search_vector = invoice_vector(data)
+    invoice.save()
+
+
+class InvoiceViewSet(ViewSet):
+    def perform_content_negotiation(self, request, force=False):
+        # The PDF actions return an HttpResponse. Error responses still use JSON.
+        return super().perform_content_negotiation(request, force=force or self.action in {"preview", "download"})
+
+    def invoices(self):
+        return Invoice.objects.filter(owner=self.request.user).select_related("document")
+
+    def source_document(self, attributes):
+        if "document_id" in attributes:
+            document_id = attributes.pop("document_id")
+            attributes["document"] = (
+                get_object_or_404(Document, pk=document_id, owner=self.request.user)
+                if document_id is not None else None
+            )
+
+    def list(self, request):
+        payload = InvoiceListQuerySerializer(data=request.query_params)
+        payload.is_valid(raise_exception=True)
+        query = payload.validated_data["q"]
+        offset = payload.validated_data["offset"]
+        limit = payload.validated_data["limit"]
+        records = self.invoices().order_by("-created_at", "-id")
+        if query:
+            records = records.filter(
+                Q(name__icontains=query) | Q(purchase_order__icontains=query)
+                | Q(data__icontains=query) | Q(document__name__icontains=query)
+            )
+        return Response({
+            "count": records.count(),
+            "results": InvoiceListSerializer(records[offset:offset + limit], many=True).data,
+        })
+
+    def create(self, request):
+        payload = InvoiceWriteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        attributes = payload.validated_data
+        self.source_document(attributes)
+        invoice = Invoice(owner=request.user, source="Manual entry", data={})
+        save_invoice(invoice, attributes)
+        return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+
+    def retrieve(self, request, invoice_id):
+        invoice = get_object_or_404(self.invoices(), pk=invoice_id)
+        return Response(InvoiceSerializer(invoice).data)
+
+    def partial_update(self, request, invoice_id):
+        payload = InvoiceUpdateSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        attributes = payload.validated_data
+        revision = attributes.pop("revision")
+        records = self.invoices().filter(pk=invoice_id)
+        with transaction.atomic():
+            updated = records.filter(revision=revision).update(revision=F("revision") + 1)
+            invoice = get_object_or_404(records)
+            if not updated:
+                return Response({"error": "This invoice has changed. Reload before editing."}, status=409)
+            self.source_document(attributes)
+            before = invoice.data
+            save_invoice(invoice, attributes)
+            if invoice.document_id:
+                Event.objects.create(
+                    document_id=invoice.document_id,
+                    kind="corrected",
+                    details={"invoice_id": str(invoice.pk), "before": before, "after": invoice.data},
+                )
+        return Response(InvoiceSerializer(invoice).data)
+
+    def destroy(self, request, invoice_id):
+        invoice = get_object_or_404(self.invoices(), pk=invoice_id)
+        invoice.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
+
+    def bulk_delete(self, request):
+        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+
+    @method_decorator(never_cache)
+    def preview(self, request, invoice_id):
+        return self.pdf_response(invoice_id, attachment=False)
+
+    @method_decorator(never_cache)
+    def download(self, request, invoice_id):
+        return self.pdf_response(invoice_id, attachment=True)
+
+    def pdf_response(self, invoice_id, *, attachment):
+        invoice = get_object_or_404(self.invoices(), pk=invoice_id)
+        reference = re.sub(r"[^a-zA-Z0-9_-]+", "-", invoice.data.get("invoice_number") or "").strip("-")[:80] or str(invoice.pk)
+        return HttpResponse(
+            render_invoice(invoice),
+            content_type="application/pdf",
+            headers={
+                "Content-Disposition": content_disposition_header(attachment, f"invoice-{reference}.pdf"),
+            },
+        )

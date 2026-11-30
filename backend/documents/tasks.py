@@ -112,7 +112,7 @@ def process_document(document_id, attempt):
             if ai and len(text) > 100_000 and not local["line_items"]:
                 issues.append("The invoice exceeded model input limits. Review omitted pages for line items.")
             invoices.append(Invoice(
-                document=document, source=label[:250], identity=identity(data), data=data,
+                owner_id=document.owner_id, document=document, source=label[:250], identity=identity(data), data=data,
                 issues=issues, review=bool(issues), search_vector=invoice_vector(data),
             ))
             if index % max(1, len(batches) // 35) == 0:

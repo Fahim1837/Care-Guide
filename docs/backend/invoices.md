@@ -1,0 +1,56 @@
+﻿# Invoice API
+
+## Goal and references
+
+Create an account-scoped invoice register and downloadable invoice PDFs. The completed project at `E:/Programming/Care Guilde` supplies the list, search, edit, delete and optional source document interactions. This project uses UUIDv7 identifiers and shares the extracted invoice model with the [Documents API](documents.md). The private [invoice section](../frontend/invoices.md) consumes this API. Preview and download render PDFs from the stored invoice fields, including for manual entries and invoices extracted from spreadsheets or images. The Documents API already serves original uploads.
+
+## Routes and API contract
+
+All endpoints require JWT or session authentication. The API returns 401 without authentication and 404 for unknown or other accounts' invoices and source documents.
+
+| Method and path | Request | Success |
+| --- | --- | --- |
+| GET /api/invoices/ | Optional q, offset and limit | 200 with count and results |
+| POST /api/invoices/ | Invoice fields below | 201 with the new invoice |
+| GET /api/invoices/{id}/ | None | 200 with the invoice |
+| PATCH /api/invoices/{id}/ | Invoice fields to change and current revision | 200 with the updated invoice and incremented revision |
+| DELETE /api/invoices/{id}/ | None | 204 with an empty body |
+| POST /api/invoices/bulk-delete/ | ids, an array of 1–100 unique UUIDs | 204 with an empty body |
+| GET /api/invoices/{id}/preview/ | None | 200 application/pdf with inline disposition |
+| GET /api/invoices/{id}/download/ | None | 200 application/pdf with attachment disposition |
+
+Search matches the invoice name, purchase order, its saved invoice data, or the source document name. Results are newest first. Offset defaults to 0 and limit to 25. Limit accepts 1–100 and offset accepts 0–100,000. The maximum query length is 200 characters. Invalid list inputs return 400. List data contains invoice_number, invoice_date, total and currency. Full responses also include supplier, customer, subtotal, tax and line_items. Invoice records expose id, name, purchase_order, end_date, document_id, document_name, source, data, issues, review and revision.
+
+Clients can submit name (up to 255 characters), purchase_order (up to 100), end_date (ISO date or null), document_id (UUID or null) and data. Create requires a data object. Missing data fields start as null, with an empty line_items array. Each of the eight header fields and the four line item fields (description, quantity, unit_price, amount) accepts a string up to 500 characters or null. The array accepts up to 10,000 items. PATCH merges supplied header fields and replaces line_items when supplied. Omitted metadata and source links are preserved. Invalid input, including a missing revision for PATCH, returns 400. A stale revision returns 409. Billing inconsistencies are saved as review issues so users can save incomplete invoices.
+
+Extracted invoices retain their existing IDs and receive their source document's owner during migration. New invoices are owned by their creator, including manual invoices without a source. A linked invoice follows the source document's existing cascade delete behavior. Deleting an invoice preserves its source. Edits refresh validation and search data and record a correction event for linked invoices. PDF requests are synchronous and use the latest saved values, a safe filename, and private no-store caching.
+
+Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If any invoice is missing or belongs to another account, the request returns 404 without removing any records. Source documents are preserved.
+
+## Acceptance criteria
+
+1. Authenticated users can list, search and page through their manual and extracted invoices. Other accounts' records and PDFs return 404.
+2. Clients can create manual or linked invoices. Invalid payloads and foreign source links have no persisted effect.
+3. PATCH updates only supplied values, increments revision, updates review/search state and records linked corrections. Stale writes return 409.
+4. DELETE removes the invoice while preserving its source.
+5. Preview and download return readable PDFs of the same saved invoice, including line items across multiple pages, with the requested dispositions.
+
+6. Bulk delete removes all requested owned invoices and preserves sources. Invalid, missing, or foreign IDs leave the selection intact.
+
+## TODOs
+
+- [x] Verify AC1–AC2 with register, validation and ownership API tests.
+- [x] Verify AC3–AC4 with correction and deletion API tests.
+- [x] Verify AC5 with parsed PDF API tests.
+- [x] Add data migration, serializers, routes and PDF rendering.
+- [x] Run full backend and Nginx/Compose verification.
+
+- [ ] Test and implement AC6. Include the new route in the Nginx smoke check.
+
+## Verification
+
+- Red. All four API cases failed against the authenticated 501 stubs at their first expected business response. The unauthenticated request already returned 401.
+- Green. `python manage.py test invoice documents --noinput` passed all 11 focused tests. `python manage.py check` and `python manage.py makemigrations --check --dry-run` passed. `python manage.py test --noinput` passed all 28 tests.
+- A migration smoke test created a linked invoice on the original schema and verified that migration preserved its ID, data and source, backfilled the source owner, and allowed standalone invoices.
+- Both Docker images built. The isolated production Compose stack passed Nginx checks for unauthenticated invoice requests, authenticated invoice creation, PDF preview and PDF download. The smoke test parsed the returned PDFs and checked their content, dispositions and cache headers.
+
