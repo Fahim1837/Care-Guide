@@ -13,7 +13,8 @@ from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from documents.extraction import normalize
-from documents.models import Document, Event, Invoice
+from documents.models import ComparisonDecision, Document, Event, Invoice
+from documents.review import ReviewContext, classification_filter, comparison_evidence, comparison_review_ids, evidence_version
 from documents.validation import checks, identity, invoice_vector
 
 from .pdf import render_invoice
@@ -47,6 +48,10 @@ class InvoiceViewSet(ViewSet):
     def invoices(self):
         return Invoice.objects.filter(owner=self.request.user).select_related("document")
 
+    def invoice_response(self, invoice, *, response_status=200):
+        context = ReviewContext(self.request.user.pk, [invoice])
+        return Response(InvoiceSerializer(invoice, context={"review": context}).data, status=response_status)
+
     def source_document(self, attributes):
         if "document_id" in attributes:
             document_id = attributes.pop("document_id")
@@ -63,25 +68,28 @@ class InvoiceViewSet(ViewSet):
         limit = payload.validated_data["limit"]
         records = self.invoices()
         excluded = Q(classification=Invoice.Classification.EXCLUDED)
+        needs_review = Q(review=True) | classification_filter | Q(pk__in=comparison_review_ids(request.user.pk))
         counts = records.aggregate(
             total_count=Count("pk", filter=~excluded),
-            review_count=Count("pk", filter=~excluded & Q(review=True)),
+            review_count=Count("pk", filter=~excluded & needs_review),
             excluded_count=Count("pk", filter=excluded),
         )
         showing_excluded = payload.validated_data["excluded"]
         records = records.filter(excluded if showing_excluded else ~excluded)
         if payload.validated_data["review"] and not showing_excluded:
-            records = records.filter(review=True)
+            records = records.filter(needs_review)
         records = records.order_by("-created_at", "-id")
         if query:
             records = records.filter(
                 Q(name__icontains=query) | Q(purchase_order__icontains=query)
                 | Q(data__icontains=query) | Q(document__name__icontains=query)
             )
+        page = list(records[offset:offset + limit])
+        context = ReviewContext(request.user.pk, page)
         return Response({
             **counts,
             "count": records.count(),
-            "results": InvoiceListSerializer(records[offset:offset + limit], many=True).data,
+            "results": InvoiceListSerializer(page, many=True, context={"review": context}).data,
         })
 
     def create(self, request):
@@ -91,11 +99,24 @@ class InvoiceViewSet(ViewSet):
         self.source_document(attributes)
         invoice = Invoice(owner=request.user, source="Manual entry", data={})
         save_invoice(invoice, attributes)
-        return Response(InvoiceSerializer(invoice).data, status=status.HTTP_201_CREATED)
+        return self.invoice_response(invoice, response_status=status.HTTP_201_CREATED)
 
     def retrieve(self, request, invoice_id):
         invoice = get_object_or_404(self.invoices(), pk=invoice_id)
-        return Response(InvoiceSerializer(invoice).data)
+        return self.invoice_response(invoice)
+
+    def acknowledge_comparison(self, invoice, other_id, version):
+        other = get_object_or_404(self.invoices(), pk=other_id)
+        context = ReviewContext(invoice.owner_id, [invoice])
+        comparison = next((item for item in context.comparisons(invoice) if item["invoice_id"] == str(other.pk)), None)
+        if not comparison or comparison["version"] != version:
+            return False
+        left, right = sorted((invoice, other), key=lambda item: item.pk)
+        evidence = [comparison_evidence(left), comparison_evidence(right)]
+        if evidence_version(evidence) != version:
+            return False
+        ComparisonDecision.objects.get_or_create(left=left, right=right, version=version, defaults={"evidence": evidence})
+        return True
 
     def partial_update(self, request, invoice_id):
         payload = InvoiceUpdateSerializer(data=request.data)
@@ -108,6 +129,11 @@ class InvoiceViewSet(ViewSet):
             invoice = get_object_or_404(records)
             if not updated:
                 return Response({"error": "This invoice has changed. Reload before editing."}, status=409)
+            if "comparison_id" in attributes:
+                if not self.acknowledge_comparison(invoice, attributes["comparison_id"], attributes["comparison_version"]):
+                    transaction.set_rollback(True)
+                    return Response({"error": "The comparison changed. Reload the evidence before reviewing."}, status=409)
+                return self.invoice_response(invoice)
             self.source_document(attributes)
             document_changed = "document" in attributes and getattr(attributes["document"], "pk", None) != invoice.document_id
             if "classification" in attributes and (document_changed or not invoice.document_id or invoice.source == "Manual entry"):
@@ -128,7 +154,7 @@ class InvoiceViewSet(ViewSet):
                     details={"invoice_id": str(invoice.pk), "classification": classification} if classification else
                     {"invoice_id": str(invoice.pk), "before": before, "after": invoice.data},
                 )
-        return Response(InvoiceSerializer(invoice).data)
+        return self.invoice_response(invoice)
 
     def destroy(self, request, invoice_id):
         invoice = get_object_or_404(self.invoices(), pk=invoice_id)

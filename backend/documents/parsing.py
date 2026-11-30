@@ -3,18 +3,22 @@ import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 import pymupdf
 import pytesseract
 import xlrd
 from openpyxl import load_workbook
-from PIL import Image, ImageOps, ImageSequence
+from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
 from .extraction import ALIASES, LINE_FIELDS, header_value, normalize_label
 
 KINDS = {"pdf", "jpg", "jpeg", "png", "tiff", "tif", "xlsx", "xls", "csv"}
 MAX_UNITS = 100_000
+
+
+class UnreadableDocument(ValueError):
+    """A known problem with the uploaded file that requires a fresh copy."""
 
 
 @dataclass
@@ -89,10 +93,17 @@ def pdf_text(page):
 
 
 def progress_units(document, update):
+    try:
+        yield from read_units(document, update)
+    except (pymupdf.FileDataError, UnidentifiedImageError, BadZipFile, xlrd.XLRDError, csv.Error, UnicodeDecodeError) as error:
+        raise UnreadableDocument("The file is damaged or does not match its format.") from error
+
+
+def read_units(document, update):
     if document.kind == "pdf":
         with pymupdf.open(document.file.path, filetype="pdf") as pdf:
             if pdf.needs_pass or not pdf.page_count or pdf.page_count > 3000:
-                raise ValueError("PDF is encrypted, empty, or exceeds 3,000 pages.")
+                raise UnreadableDocument("The PDF is encrypted, empty, or exceeds 3,000 pages.")
             for index, page in enumerate(pdf, 1):
                 yield Unit(f"Page {index}", pdf_text(page))
                 update(index, pdf.page_count)
@@ -100,10 +111,10 @@ def progress_units(document, update):
         with Image.open(document.file.path) as image:
             count = getattr(image, "n_frames", 1)
             if count > 3000:
-                raise ValueError("Image exceeds 3,000 frames.")
+                raise UnreadableDocument("The image exceeds 3,000 frames.")
             for index, frame in enumerate(ImageSequence.Iterator(image), 1):
                 if frame.width * frame.height > 30_000_000:
-                    raise ValueError("Image frame exceeds 30 megapixels.")
+                    raise UnreadableDocument("An image frame exceeds 30 megapixels.")
                 yield Unit(f"Image {index}", ocr(frame))
                 update(index, count)
     else:
@@ -124,7 +135,7 @@ def sheets(path, kind):
     elif kind == "xlsx":
         with ZipFile(path) as archive:
             if sum(item.file_size for item in archive.infolist()) > 256 * 1024 * 1024:
-                raise ValueError("Workbook exceeds the expanded size limit.")
+                raise UnreadableDocument("The workbook exceeds the expanded size limit.")
         book = load_workbook(path, read_only=True, data_only=True, keep_links=False)
         try:
             for sheet in book:
@@ -168,7 +179,7 @@ def table_units(name, rows):
     columns = None
     for index, row in enumerate(rows, 1):
         if index > MAX_UNITS:
-            raise ValueError("Sheet exceeds 100,000 rows.")
+            raise UnreadableDocument("A sheet exceeds 100,000 rows.")
         values = [cell_text(value) for value in row]
         if not any(values):
             continue

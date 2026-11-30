@@ -2,6 +2,7 @@ import { ArrowLeft, ExternalLink, Pencil } from 'lucide-react'
 import { useEffect, useRef } from 'react'
 import { Link, useLocation, useParams } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
+import { invoiceDocumentReturn } from '@/documents/documentNavigation'
 import { invoiceEditPath } from '@/lib/routes'
 import InvoiceDownload from './InvoiceDownload'
 import { formatInvoiceDate, formatInvoiceTotal, invoiceName, invoicePageClass, invoiceRegisterPath, invoiceSourcePath, missingValue } from './invoicePresentation'
@@ -11,6 +12,7 @@ import { useInvoice, useInvoicePreview } from './useInvoices'
 export default function InvoicePreview() {
   const { invoiceId = '' } = useParams()
   const { search } = useLocation()
+  const documentReturn = invoiceDocumentReturn(search)
   const invoice = useInvoice(invoiceId)
   const preview = useInvoicePreview(invoiceId)
   const frame = useRef<HTMLIFrameElement>(null)
@@ -37,8 +39,9 @@ export default function InvoicePreview() {
 
   return (
     <section className={invoicePageClass}>
-      <Button variant="ghost" nativeButton={false} role="link" render={<Link to={invoiceRegisterPath(search)} />}>
-        <ArrowLeft aria-hidden="true" /> Back to invoices
+      <Button variant="ghost" nativeButton={false} role="link"
+        render={<Link to={documentReturn ?? invoiceRegisterPath(search)} state={{ focusResult: Boolean(documentReturn) }} />}>
+        <ArrowLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Back to invoices'}
       </Button>
       <header className="min-w-0 space-y-4 rounded-xl border bg-card p-4 sm:p-5">
         <div className="flex flex-wrap items-start justify-between gap-4">

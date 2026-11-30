@@ -1,26 +1,29 @@
 from uuid import uuid4
 
 from django.db import transaction
-from django.db.models import Count, F, Q, Subquery
+from django.db.models import Case, Count, F, Q, Subquery, When
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
 from .models import DeletionJob, Document, Event, Invoice, Source
+from .review import ReviewContext, classification_filter, comparison_review_ids, source_location
 from .serializers import (
     BulkDeleteSerializer,
     DeletionJobSerializer,
+    DocumentIDsSerializer,
     DocumentSerializer,
     EventSerializer,
     InvoiceSerializer,
+    ResultSelectionSerializer,
     SourceLabelSerializer,
     SourcePositionSerializer,
     SourceSerializer,
     UploadSerializer,
 )
 from .tasks import ACTIVE_STATUSES, publish_deletion, publish_processing
-from .validation import SPREADSHEETS, differences, vector
+from .validation import vector
 
 
 def paging(request, default=25):
@@ -35,10 +38,10 @@ def paging(request, default=25):
 def semantic_results(invoices, query):
     search = vector(query)
     scores = {}
-    for document_id, features in invoices.values_list("document_id", "search_vector").iterator():
+    for document_id, invoice_id, features in invoices.order_by("id").values_list("document_id", "id", "search_vector").iterator():
         score = sum(weight * features.get(word, 0) for word, weight in search.items())
-        if score:
-            scores[document_id] = max(score, scores.get(document_id, 0))
+        if score > scores.get(document_id, (0, None))[0]:
+            scores[document_id] = (score, invoice_id)
     return scores
 
 
@@ -76,31 +79,62 @@ def filtered_documents(records, filters):
     return records, None
 
 
-def invoice_result(invoice, peers):
-    comparisons = []
-    for other in peers:
-        if other.id == invoice.id:
+def result_counts(documents, owner_id, comparison_ids):
+    active = Invoice.objects.filter(owner_id=owner_id, document_id__in=[item.pk for item in documents]).exclude(
+        classification=Invoice.Classification.EXCLUDED,
+    )
+    review = Q(review=True) | classification_filter | Q(pk__in=comparison_ids)
+    counts = {row["document_id"]: row for row in active.order_by().values("document_id").annotate(
+        numbered_count=Count("id", filter=~(Q(data__invoice_number=None) | Q(data__invoice_number="") | Q(data__invoice_number__isnull=True))),
+        classification_count=Count("id", filter=classification_filter),
+        review_count=Count("id", filter=review),
+    )}
+    for document in documents:
+        for field in ("numbered_count", "classification_count", "review_count"):
+            setattr(document, field, counts.get(document.pk, {}).get(field, 0))
+
+
+def snippet(value, query):
+    text = " ".join(value.split())
+    start = max(0, text.casefold().find(query.casefold()) - 48)
+    return ("…" if start else "") + text[start:start + 160] + ("…" if len(text) > start + 160 else "")
+
+
+def attach_search_matches(page, query, scores):
+    if not query or not page:
+        return
+    documents = [item.pk for item in page]
+    invoices = Invoice.objects.filter(document_id__in=documents).select_related("document")
+    if scores is not None:
+        matches = invoices.in_bulk([scores[item.pk][1] for item in page])
+        terms = vector(query)
+    else:
+        matches = {}
+        for invoice in invoices.filter(data__icontains=query).order_by("id"):
+            matches.setdefault(invoice.document_id, invoice)
+        sources = {}
+        for source in Source.objects.filter(document_id__in=documents, text__icontains=query).order_by("position"):
+            sources.setdefault(source.document_id, source)
+    for document in page:
+        if scores is None and query.casefold() in document.name.casefold():
+            document.match = {"kind": "filename", "text": document.name}
             continue
-        mismatches = differences(invoice.data, other.data)
-        if other.document_id == invoice.document_id:
-            pair = "same document"
-        elif "pdf" in {invoice.document.kind, other.document.kind}:
-            pair = "PDF ↔ PDF" if other.document.kind == invoice.document.kind else (
-                "PDF ↔ spreadsheet" if {invoice.document.kind, other.document.kind} & SPREADSHEETS else "PDF ↔ image"
-            )
-        else:
-            pair = "other sources"
-        comparisons.append({
-            "document_id": other.document_id, "name": other.document.name, "invoice_id": other.id,
-            "source": other.source, "type": pair,
-            "status": "mismatch" if mismatches else ("duplicate" if pair != "PDF ↔ spreadsheet" else "match"),
-            "fields": mismatches,
-        })
-    return {
-        **InvoiceSerializer(invoice).data,
-        "review": invoice.review or any(item["status"] != "match" for item in comparisons),
-        "comparisons": comparisons,
-    }
+        invoice = matches.get(scores[document.pk][1] if scores is not None else document.pk)
+        if invoice:
+            fields = [value for value in invoice.data.values() if isinstance(value, str) and value]
+            fields += [item["description"] for item in invoice.data.get("line_items", []) if item.get("description")]
+            if scores is not None:
+                excerpt = max(fields, key=lambda value: sum(vector(value).get(term, 0) for term in terms), default=invoice.source)
+            else:
+                excerpt = next((value for value in fields if query.casefold() in value.casefold()), invoice.source)
+            location = source_location(invoice)
+            document.match = {
+                "kind": "concept" if scores is not None else "invoice", "text": snippet(excerpt, query),
+                "invoice_id": str(invoice.pk), "source_label": location["first_label"] if location else invoice.source,
+            }
+        elif scores is None and document.pk in sources:
+            source = sources[document.pk]
+            document.match = {"kind": "source", "text": snippet(source.text, query), "position": source.position, "source_label": source.label}
 
 
 class DocumentsViewSet(ViewSet):
@@ -110,18 +144,27 @@ class DocumentsViewSet(ViewSet):
     def list(self, request):
         offset, limit = paging(request)
         owned = self.documents()
-        records, scores = filtered_documents(owned, request.query_params)
+        filters = request.query_params
+        if "ids" in filters:
+            payload = DocumentIDsSerializer(data={"ids": filters["ids"].split(",")})
+            payload.is_valid(raise_exception=True)
+            owned = owned.filter(pk__in=payload.validated_data["ids"])
+            filters, offset, limit = {}, 0, 20
+        records, scores = filtered_documents(owned, filters)
         if scores is None:
             page = list(records[offset:offset + limit])
         else:
-            keys = sorted(scores, key=lambda key: (-scores[key], str(key)))[offset:offset + limit]
+            keys = sorted(scores, key=lambda key: (-scores[key][0], str(key)))[offset:offset + limit]
             lookup = records.in_bulk(keys)
             page = []
             for key in keys:
                 if key in lookup:
                     document = lookup[key]
-                    document.score = round(scores[key], 4)
+                    document.score = round(scores[key][0], 4)
                     page.append(document)
+        if page:
+            result_counts(page, request.user.pk, comparison_review_ids(request.user.pk))
+        attach_search_matches(page, filters.get("q", "").strip()[:200], scores)
         return Response({
             "count": records.count(),
             "results": DocumentSerializer(page, many=True).data,
@@ -165,20 +208,32 @@ class DocumentsViewSet(ViewSet):
             return Response(SourceSerializer(source).data)
         offset, limit = paging(request, 10)
         excluded = Q(classification=Invoice.Classification.EXCLUDED)
-        active = document.invoices.exclude(excluded)
-        records = list(active.select_related("document").order_by("id")[offset:offset + limit])
-        groups = {}
-        for peer in Invoice.objects.filter(
-            document__owner=request.user,
-            identity__in={item.identity for item in records if item.identity},
-        ).exclude(excluded).select_related("document").order_by("id"):
-            groups.setdefault(peer.identity, []).append(peer)
+        invoices = document.invoices.filter(owner=request.user)
+        active = invoices.exclude(excluded)
+        comparison_ids = comparison_review_ids(request.user.pk)
+        ordered = active.order_by(Case(
+            When(classification_filter, then=0),
+            When(Q(review=True) | Q(pk__in=comparison_ids), then=1),
+            default=2,
+        ), "id")
         document.invoice_count = active.count()
+        if "result" in request.query_params:
+            payload = ResultSelectionSerializer(data=request.query_params)
+            payload.is_valid(raise_exception=True)
+            requested = payload.validated_data["result"]
+            for index, key in enumerate(ordered.values_list("pk", flat=True).iterator()):
+                if key == requested:
+                    offset = (index // limit) * limit
+                    break
+        offset = min(offset, max(0, (document.invoice_count - 1) // limit * limit))
+        records = list(ordered.select_related("document")[offset:offset + limit])
+        result_counts([document], request.user.pk, comparison_ids)
         return Response({
             **DocumentSerializer(document).data,
             "source_count": document.sources.count(),
-            "excluded_count": document.invoices.filter(excluded).count(),
-            "invoices": [invoice_result(item, groups.get(item.identity, [])) for item in records],
+            "excluded_count": invoices.filter(excluded).count(),
+            "result_offset": offset,
+            "invoices": InvoiceSerializer(records, many=True, context={"review": ReviewContext(request.user.pk, records)}).data,
             "events": EventSerializer(document.events.order_by("-id")[:25], many=True).data,
         })
 

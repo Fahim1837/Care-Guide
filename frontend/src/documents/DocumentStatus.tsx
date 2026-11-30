@@ -1,6 +1,6 @@
 import type { DocumentSummary } from './documentsServices'
 
-const labels = { queued: 'Queued', processing: 'Processing', completed: 'Completed', failed: 'Failed' }
+const documentStatusLabels = { queued: 'Queued', processing: 'Processing', completed: 'Completed', failed: 'Failed' }
 
 export default function DocumentStatus({ document }: { document: DocumentSummary }) {
   const color = document.status === 'failed' ? 'bg-destructive/10 text-destructive'
@@ -8,11 +8,13 @@ export default function DocumentStatus({ document }: { document: DocumentSummary
   return (
     <div className="flex flex-wrap items-center gap-2">
       <span className={`inline-flex rounded-full px-2 py-0.5 text-xs font-medium ${color}`}>
-        {labels[document.status]}
+        {documentStatusLabels[document.status]}
       </span>
       {document.status === 'processing' && (
-        <progress className="w-16 accent-primary" aria-label="Processing progress"
-          max={100} value={document.progress} />
+        <>
+          <progress className="w-12 accent-primary" aria-label="Processing progress" max={100} value={document.progress} />
+          <span className="text-xs tabular-nums">{document.progress}%</span>
+        </>
       )}
     </div>
   )

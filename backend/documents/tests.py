@@ -1,17 +1,26 @@
 import json
 from io import BytesIO
+from os import environ
+from pathlib import Path
+from shutil import which
 from tempfile import TemporaryDirectory
+from unittest import skipUnless
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from PIL import Image
 from rest_framework.test import APITestCase
 
-from .extraction import FIELDS
+from .extraction import FIELDS, normalize
 from .models import DeletionJob, Document, Invoice, Source
 from .tasks import delete_documents, process_document
+from .validation import identity, invoice_vector
+
+
+FIXTURES = Path(__file__).resolve().parents[2] / "sample-data" / "documents"
 
 
 class DocumentsAPITests(APITestCase):
@@ -45,6 +54,75 @@ class DocumentsAPITests(APITestCase):
 
     def test_authentication(self):
         self.assertEqual(self.client.get(self.route()).status_code, 401)
+
+    def test_review_counts_comparison_decisions_and_owner_scope(self):
+        self.client.force_authenticate(self.user)
+        report = Document.objects.create(owner=self.user, name="Report.pdf", kind="pdf", status="completed")
+        sheet = Document.objects.create(owner=self.user, name="Sheet.xlsx", kind="xlsx", status="completed")
+        copy = Document.objects.create(owner=self.user, name="Copy.pdf", kind="pdf", status="completed")
+        foreign = Document.objects.create(owner=self.other, name="Private.pdf", kind="pdf")
+        data = normalize({"supplier": "Harbor Works", "invoice_number": "A1", "total": "34.56", "currency": "USD"})
+
+        def extracted(document, source, values):
+            return Invoice.objects.create(owner=document.owner, document=document, source=source,
+                                          data=values, identity=identity(values))
+
+        original = extracted(report, "Page 25", data)
+        section = extracted(report, "Page 1 – Page 24", normalize({}))
+        conflict = extracted(sheet, "Register · row 2", {**data, "total": "999.99"})
+        duplicate = extracted(copy, "Page 1", data)
+        extracted(foreign, "Page 1", data)
+        detail = self.route("detail", report.pk)
+        invoice = reverse("invoices-detail", args=[original.pk])
+        queue = reverse("invoices-list")
+        reviewed = self.client.get(queue, {"review": True}).data
+        self.assertEqual({item["id"] for item in reviewed["results"]},
+                         {str(original.pk), str(section.pk), str(conflict.pk), str(duplicate.pk)})
+        self.assertEqual(reviewed["review_count"], 4)
+        response = self.client.get(detail, {"limit": 1, "result": original.pk}).data
+        self.assertEqual((response["numbered_count"], response["classification_count"], response["review_count"]), (1, 1, 2))
+        row = response["invoices"][0]
+        self.assertEqual(row["id"], str(original.pk))
+        comparison = next(item for item in row["comparisons"] if str(item["invoice_id"]) == str(conflict.pk))
+        self.assertEqual(comparison["values"]["total"], {"current": "34.56", "other": "999.99", "difference": "965.43"})
+        self.assertEqual(comparison["source_label"], "Register · row 2")
+        self.assertEqual(len(row["comparisons"]), 2)
+        self.assertEqual(self.client.get(invoice).data["review_reasons"], row["review_reasons"])
+
+        decision = {"revision": 1, "comparison_id": str(conflict.pk), "comparison_version": comparison["version"]}
+        self.assertEqual(self.client.patch(invoice, decision, format="json").status_code, 200)
+        peer = reverse("invoices-detail", args=[conflict.pk])
+        peer_review = self.client.get(peer).data
+        self.assertTrue(next(item for item in peer_review["comparisons"] if str(item["invoice_id"]) == str(original.pk))["resolved"])
+        self.assertEqual(self.client.patch(invoice, decision, format="json").status_code, 409)
+        self.assertEqual(self.client.patch(invoice, {**decision, "revision": 2, "comparison_id": str(foreign.invoices.get().pk)},
+                                           format="json").status_code, 404)
+        self.assertEqual(self.client.patch(peer, {"revision": 1, "data": {"total": "35.56"}}, format="json").status_code, 200)
+        self.assertFalse(next(item for item in self.client.get(invoice).data["comparisons"]
+                              if str(item["invoice_id"]) == str(conflict.pk))["resolved"])
+        self.assertEqual(self.client.patch(invoice, {**decision, "revision": 2}, format="json").status_code, 409)
+
+        section_url = reverse("invoices-detail", args=[section.pk])
+        self.assertEqual(self.client.patch(section_url, {"revision": 1, "classification": "excluded"}, format="json").status_code, 200)
+        self.assertEqual(self.client.get(detail).data["classification_count"], 0)
+        self.assertTrue(Document.objects.filter(pk=report.pk).exists())
+
+    def test_batch_lookup_and_search_context(self):
+        self.client.force_authenticate(self.user)
+        document = Document.objects.create(owner=self.user, name="Receipt.pdf", kind="pdf", status="completed")
+        foreign = Document.objects.create(owner=self.other, name="Foreign.pdf", kind="pdf")
+        data = normalize({"line_items": [{"description": "Laptop stand"}]})
+        invoice = Invoice.objects.create(owner=self.user, document=document, source="Page 2", data=data,
+                                         search_vector=invoice_vector(data))
+        Source.objects.create(document=document, position=2, label="Page 2", text="Serial marker Z123")
+        batch = self.client.get(self.route(), {"ids": f"{foreign.pk},{document.pk}", "status": "failed"})
+        self.assertEqual([item["id"] for item in batch.data["results"]], [str(document.pk)])
+        self.assertEqual(self.client.get(self.route(), {"ids": "invalid"}).status_code, 400)
+        matched = self.client.get(self.route(), {"q": "computer", "mode": "semantic"}).data["results"][0]
+        self.assertEqual(matched["match"]["invoice_id"], str(invoice.pk))
+        self.assertIn("Laptop stand", matched["match"]["text"])
+        keyword = self.client.get(self.route(), {"q": "z123"}).data["results"][0]
+        self.assertEqual(keyword["match"]["position"], 2)
 
     def test_upload_list_download_and_owner_scope(self):
         self.client.force_authenticate(self.user)
@@ -139,14 +217,66 @@ class DocumentTaskTests(TestCase):
 
     def test_invalid_content_fails_without_persisting_results(self):
         document = self.create_document(b"\xff")
-        with self.assertLogs("documents.tasks", level="ERROR"):
-            process_document.run(str(document.pk), 1)
+        process_document.run(str(document.pk), 1)
         document.refresh_from_db()
         self.assertEqual(document.status, "failed")
         self.assertTrue(document.error)
         self.assertEqual(document.events.latest("id").kind, "failed")
         self.assertFalse(document.invoices.exists())
         self.assertFalse(document.sources.exists())
+
+    def process_fixture(self, name, content=None):
+        path = FIXTURES / name
+        document = Document.objects.create(
+            owner=self.owner, name=name, kind=path.suffix.lstrip("."),
+            file=SimpleUploadedFile(name, path.read_bytes() if content is None else content),
+        )
+        process_document.run(str(document.pk), 1)
+        document.refresh_from_db()
+        return document
+
+    def test_real_pdf_and_spreadsheets_preserve_results_and_source_labels(self):
+        pdf = self.process_fixture("01-sample-invoice.pdf")
+        self.assertEqual(pdf.status, "completed")
+        self.assertEqual(pdf.invoices.get().data["total"], "34.56")
+        self.assertEqual(pdf.sources.get().label, "Page 1")
+        legacy = self.process_fixture("07-legacy-register.xls")
+        self.assertEqual(legacy.status, "completed")
+        self.assertEqual(legacy.invoices.get().data["total"], "149.04")
+        self.assertIn(" · row ", legacy.invoices.get().source)
+        workbook = self.process_fixture("06-conflicting-register.xlsx")
+        self.assertEqual(workbook.status, "completed")
+        self.assertEqual({
+            (invoice.source, invoice.data["invoice_number"], invoice.data["total"]) for invoice in workbook.invoices.all()
+        }, {("Sheet · row 2", "DEMO-00001", "999.99"), ("February · row 2", "DEMO-10006", "97.20")})
+        conflicting = workbook.invoices.get(data__invoice_number="DEMO-00001")
+        self.assertIn("Subtotal plus tax differs from total.", conflicting.issues)
+
+    @skipUnless(which(environ.get("TESSERACT_CMD", "tesseract")), "Tesseract is required for OCR fixtures.")
+    def test_scanned_pdf_and_image_frames_use_ocr(self):
+        for name, reference, label in [
+            ("08-invoice.jpg", "DEMO-10008", "Image 1"),
+            ("09-low-contrast.png", "DEMO-10009", "Image 1"),
+            ("11-image-only.pdf", "DEMO-10012", "Page 1"),
+        ]:
+            with self.subTest(name=name):
+                document = self.process_fixture(name)
+                self.assertEqual(document.status, "completed", document.error)
+                self.assertEqual(document.invoices.get().data["invoice_number"], reference)
+                self.assertEqual(document.sources.get().label, label)
+        with Image.open(FIXTURES / "08-invoice.jpg") as first, Image.open(FIXTURES / "09-low-contrast.png") as second:
+            frames = BytesIO()
+            first.save(frames, format="TIFF", save_all=True, append_images=[second.convert("RGB")])
+        tiff = self.process_fixture("frames.tiff", frames.getvalue())
+        self.assertEqual(tiff.status, "completed", tiff.error)
+        self.assertEqual(set(tiff.invoices.values_list("data__invoice_number", flat=True)), {"DEMO-10008", "DEMO-10009"})
+        self.assertEqual(list(tiff.sources.order_by("position").values_list("label", flat=True)), ["Image 1", "Image 2"])
+
+    def test_corrupt_pdf_suggests_a_fresh_copy(self):
+        damaged = self.process_fixture("12-corrupt.pdf")
+        self.assertEqual(damaged.status, "failed")
+        self.assertIn("damaged", damaged.error)
+        self.assertFalse(damaged.invoices.exists())
 
     @override_settings(OPENAI_API_KEY="test-key", OPENAI_MODEL="test-model")
     def test_openai_extracts_a_structured_invoice(self):

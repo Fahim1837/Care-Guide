@@ -45,6 +45,29 @@ Processing publishes after commit and persists original files, parsed sources, i
 
 ## Verification
 
+### Documents guide implementation
+
+The [requirements guide](../reviews/documents-requirements-guide.pdf) and [design guide](../reviews/documents-design-guide.pdf) specify a source-led review workflow. The earlier project at `E:/Programming/Care Guilde` uses a drawer and inline editing. This workspace retains addressable Documents and Invoice editor routes and returns users to their selected result.
+
+- B1. Authenticated Documents detail and the Invoice review queue report the same open validation, source classification, duplicate and mismatch reasons. Owner boundaries apply to peers and decisions. Corrections and exclusions update both surfaces.
+- B2. Document register and detail report whole-document numbered, unclassified source and open review counts. Detail accepts `result` (invoice UUID) and returns the effective `result_offset`, with open results first. Source responses keep their existing contract. A missing or excluded selection falls back to the requested page.
+- B3. Comparisons expose both values, currencies and original source labels. PATCH /api/invoices/{id}/ with `revision`, `comparison_id` and `comparison_version` records acknowledgement of the current evidence and returns 200. A stale invoice or changed evidence returns 409, an unavailable peer returns 404, and malformed or mixed decision payloads return 400. Decisions persist against both records and changed evidence reopens review.
+- B4. GET /api/documents/?ids=… returns live summaries for up to 20 comma-separated UUIDs independent of the register filters. Invalid input returns 400 and foreign or removed IDs are omitted. Register search adds match context with invoice or source links when available.
+
+- [x] B1–B3. Test both queues, whole-document counts, source classification, comparison evidence, acknowledgement, changed evidence and owner isolation in the Documents API tests.
+- [x] B4. Test batch ID filtering and search evidence in the Documents API tests.
+- [x] Implement shared review, revision-checked decisions and register/detail responses.
+- [x] Verify focused and full Django checks and the existing Nginx API paths.
+
+#### Guide verification
+
+- Red. The two new API tests failed because comparison-only invoices were missing from review and the batch lookup returned no rows under an unrelated status filter.
+- Green. `python manage.py check`, `python manage.py makemigrations --check --dry-run` and all 38 Django tests passed locally and in the production image. Added real PDF, scanned PDF, JPG, PNG, TIFF, XLS, multi-sheet XLSX and corrupt-file coverage.
+- Both production images built. A Compose smoke test through Nginx processed six fixtures using Redis and Celery, confirmed PDF/Excel review parity, classified the Cedar opening section without modifying the 200-page original, and retried a file successfully after restoring the broker.
+- The [evaluation replay](../reviews/documents-evaluation.md) records extraction and search measurements. Live provider scoring and worker interruption recovery remain open.
+
+### Initial intake verification
+
 - Red. The authenticated upload, processing and deletion setup returned 501 in three cases after route stubs were added. The unauthenticated case returned 401.
 - Green. All seven focused tests and all 24 backend tests passed. Django system checks passed and the migration check detected no drift.
 - Both Docker images built. Compose supplies the existing OpenAI variables to the worker and mounts the same database and media volume on the API and worker. Tesseract is included in the backend image for OCR.

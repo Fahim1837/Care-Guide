@@ -185,6 +185,13 @@ export default function Invoice() {
               <tbody role="rowgroup" className="divide-y max-xl:block">
                 {page.map((invoice) => {
                   const flagged = invoice.review || invoice.classification === 'excluded'
+                  const reasons = invoice.review_reasons ?? []
+                  const reviewLabel = [
+                    reasons.includes('classification') && 'Source section to classify',
+                    reasons.includes('mismatch') && 'Conflicting source values',
+                    reasons.includes('duplicate') && 'Duplicate source record',
+                    reasons.includes('validation') && invoice.issues[0],
+                  ].filter(Boolean).join(' · ')
                   const edit = invoiceEditPath(invoice.id) + location.search
                   const target = flagged ? edit : invoicePreviewPath(invoice.id) + location.search
                   const source = invoiceSourcePath(invoice)
@@ -224,7 +231,9 @@ export default function Invoice() {
                     <td role="cell" className={cell + ' max-xl:col-span-2 max-xl:col-start-3 max-xl:row-start-3'}>
                       {flagged ? <div className="space-y-1">
                         <Link to={edit} className="inline-flex min-h-8 items-center rounded-md bg-amber-100 px-2 font-semibold text-amber-950 hover:underline dark:bg-amber-900/50 dark:text-amber-200">Review</Link>
-                        <p className="text-xs text-muted-foreground">{invoice.classification === 'excluded' ? 'Excluded source section' : invoice.issues[0] || 'Needs review'}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {invoice.classification === 'excluded' ? 'Excluded source section' : reviewLabel || invoice.issues[0] || 'Needs review'}
+                        </p>
                       </div> : <span className="text-xs text-muted-foreground">No issues flagged</span>}
                     </td>
                     <td role="cell" className={cell + ' text-right font-semibold tabular-nums max-xl:col-start-3 max-xl:row-start-1 max-xl:pt-1.5'}>

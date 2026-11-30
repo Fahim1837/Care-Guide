@@ -45,7 +45,7 @@ export default function InvoiceReviewPanel({ groups, note, focusField }: {
   const count = groups.reduce((sum, group) => sum + group.issues.length, note ? 1 : 0)
   return (
     <aside aria-label="Invoice review checklist" className="space-y-3 rounded-xl border bg-card p-4">
-      <h2 className="font-semibold">{count ? `${count} ${count === 1 ? 'item' : 'items'} to check` : 'No issues flagged'}</h2>
+      <h2 className="font-semibold">{count ? `${count} ${count === 1 ? 'item' : 'items'} to check` : 'No field issues flagged'}</h2>
       {groups.filter(({ issues }) => issues.length > 0).map(({ name, issues }) => (
         <ReviewIssueGroup key={name} name={name} issues={issues} focusField={focusField} />
       ))}

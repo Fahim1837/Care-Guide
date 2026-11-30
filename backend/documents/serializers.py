@@ -4,6 +4,7 @@ from rest_framework import serializers
 
 from .models import DeletionJob, Document, Event, Invoice, Source
 from .parsing import KINDS
+from .review import review_payload, source_location
 
 MAX_UPLOAD_BYTES = 100 * 1024 * 1024
 
@@ -43,14 +44,29 @@ class SourceLabelSerializer(serializers.Serializer):
     source_label = serializers.CharField(max_length=200)
 
 
+class DocumentIDsSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=20)
+
+
+class ResultSelectionSerializer(serializers.Serializer):
+    result = serializers.UUIDField()
+
+
 class DocumentSerializer(serializers.ModelSerializer):
     created = serializers.DateTimeField(source="created_at")
     invoice_count = serializers.IntegerField(default=None)
     score = serializers.FloatField(required=False)
+    numbered_count = serializers.IntegerField(default=0)
+    classification_count = serializers.IntegerField(default=0)
+    review_count = serializers.IntegerField(default=0)
+    match = serializers.DictField(required=False)
 
     class Meta:
         model = Document
-        fields = ("id", "name", "kind", "status", "progress", "attempt", "error", "created", "invoice_count", "score")
+        fields = (
+            "id", "name", "kind", "status", "progress", "attempt", "error", "created", "invoice_count", "score",
+            "numbered_count", "classification_count", "review_count", "match",
+        )
 
 
 class SourceSerializer(serializers.ModelSerializer):
@@ -68,9 +84,17 @@ class EventSerializer(serializers.ModelSerializer):
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
+    source_location = serializers.SerializerMethodField(method_name="location")
+
+    def location(self, invoice):
+        return source_location(invoice)
+
+    def to_representation(self, invoice):
+        return {**super().to_representation(invoice), **review_payload(invoice, self.context["review"])}
+
     class Meta:
         model = Invoice
-        fields = ("id", "source", "data", "revision", "issues", "review")
+        fields = ("id", "source", "source_location", "data", "revision", "issues", "review", "classification")
 
 
 class DeletionJobSerializer(serializers.ModelSerializer):

@@ -7,7 +7,7 @@ from django.db import transaction
 
 from .extraction import extract, header_value
 from .models import DeletionJob, Document, Event, Invoice, Source
-from .parsing import progress_units
+from .parsing import UnreadableDocument, progress_units
 from .validation import SPREADSHEETS, checks, identity, invoice_vector
 
 logger = logging.getLogger(__name__)
@@ -85,7 +85,7 @@ def process_document(document_id, attempt):
 
         units = list(progress_units(document, update))
         if not any(unit.text.strip() for unit in units):
-            raise ValueError("No readable text found.")
+            raise UnreadableDocument("No readable text was found in the file.")
         table = document.kind in SPREADSHEETS
         batches = list(groups(units, table))
         ai = bool(settings.OPENAI_API_KEY)
@@ -128,9 +128,11 @@ def process_document(document_id, attempt):
             Event.objects.create(document=document, kind="completed", details={
                 "sources": len(units), "invoices": len(invoices),
             })
+    except UnreadableDocument as error:
+        fail(document_id, attempt, str(error))
     except Exception:
         logger.exception("Processing failed for document %s", document_id)
-        message = "Could not read or process the file. Check its format and worker logs."
+        message = "Processing was interrupted. Retry the file or upload a fresh copy."
         fail(document_id, attempt, message)
 
 

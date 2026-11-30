@@ -33,6 +33,32 @@ The register and detail show loading, empty and retryable error states. File sel
 
 ## Verification
 
+### Documents guide implementation
+
+Use the [design guide](../reviews/documents-design-guide.pdf) for the register and selected-source layouts and the [requirements guide](../reviews/documents-requirements-guide.pdf) for cross-file review. The earlier `Care Guilde` workspace uses a drawer and inline edits. This implementation keeps the full-page detail and editor, with navigation back to the selected source.
+
+- F1. At `/documents`, users can browse or drop files, inspect names, sizes and individual validation errors, remove entries, then submit a valid batch. The latest batch shows each file's live progress, review or recovery link and final counts even outside the current register page.
+- F2. The register fits a mobile viewport, shows search context and whole-document result counts, and leads with Review/Open. Search and paging survive navigation. Empty, filtered, loading and unavailable states provide the appropriate Browse, Clear filters or Try again action. Secondary deletion actions retain existing eligibility and confirmation rules.
+- F3. At `/documents/{id}`, the default detail prioritizes a compact open result beside selected source text, with source navigation and original access. Users can classify a source or acknowledge comparison evidence, then see updated counts and state. Failed files show recovery and activity is collapsible.
+- F4. Editing or previewing a result preserves the originating detail selection and register state on return. A standalone invoice keeps its Invoice register return path.
+
+Use the [Documents API spec](../backend/documents.md#documents-guide-implementation) for live batch summaries, selected results, search evidence and comparison mutations. Classification continues to use revision-checked invoice PATCH. Preserve selection on upload failure and refresh both features after review decisions.
+
+- [x] F1. Add component coverage of per-file intake and final batch states.
+- [x] F2 and F4. Test a filtered round trip through the Invoice editor and restored row focus.
+- [x] F3. Test source selection, classification and comparison actions using API boundary mocks.
+- [x] Implement intake, register, detail and return navigation.
+- [x] Verify frontend suite, lint, build and responsive rendering.
+
+#### Guide verification
+
+- Red. The file-level validation and round-trip tests failed at the missing per-file errors and register Open action.
+- Green. All 43 frontend tests passed with `pnpm test`. `pnpm lint` and `pnpm build` passed. Vite reported its chunk-size warning.
+- Chrome exercised the real Nginx entry routes, file upload and final batch counts, Cedar classification, PDF/Excel evidence, save-and-return, comparison acknowledgement and failed-job retry. The 390 px register and detail fit without horizontal overflow. Verified keyboard menu activation, dialog dismissal and focus restoration.
+- The [design QA](../../design-qa.md) records the visual comparison. The [recorded walkthrough](../reviews/documents-walkthrough.webm) shows the desktop flow.
+
+### Initial intake verification
+
 - Red. The seven initial component cases failed at missing Documents views or controls.
 - Green. All 32 frontend tests passed, along with `pnpm lint` and `pnpm build`. Vite emitted a chunk-size warning.
 - Fixture checksums matched the originals. Both production images built. An isolated Compose stack served the register and detail deep links through Nginx and processed all eight uploads with the local Celery extraction path. Seven completed, including JPEG OCR and all 200 sources in the report. The corrupt PDF failed again on retry and was deleted with zero cleanup failures. The smoke test also checked duplicate comparison, source text and byte-for-byte original download.

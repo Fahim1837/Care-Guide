@@ -56,6 +56,19 @@ class Event(BaseModel):
     details = models.JSONField(default=dict)
 
 
+class ComparisonDecision(BaseModel):
+    left = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="+")
+    right = models.ForeignKey(Invoice, on_delete=models.CASCADE, related_name="+")
+    version = models.CharField(max_length=64)
+    evidence = models.JSONField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["left", "right", "version"], name="unique_comparison_decision"),
+            models.CheckConstraint(condition=models.Q(left__lt=models.F("right")), name="ordered_comparison_pair"),
+        ]
+
+
 class DeletionJob(BaseModel):
     owner = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE)
     status = models.CharField(max_length=16, default="queued")

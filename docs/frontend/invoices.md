@@ -15,6 +15,8 @@ The form accepts optional invoice fields. Name is limited to 255 characters, pur
 
 The edit route doubles as the review screen and uses the existing revision-checked PATCH for classification. The Excluded filter supports restoring source sections. The source panel links to the original document and can open an authenticated PDF at its starting page or show extracted source text for other formats. The preview loads the invoice summary independently of its PDF and keeps the edit and download actions available while PDF loading or retrying.
 
+Invoices opened from the [Documents section](documents.md#documents-guide-implementation) carry a `document_return` path through Back, Cancel, and Save. The editor displays the same comparisons as Documents and can acknowledge them with the revision-checked invoice API.
+
 ## Acceptance criteria
 
 1. Users can search the register, page through results, and distinguish an empty register from an empty search.

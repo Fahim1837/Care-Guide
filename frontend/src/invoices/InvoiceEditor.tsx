@@ -9,6 +9,8 @@ import { Link, useBlocker, useLocation, useNavigate, useParams } from 'react-rou
 import { Button } from '@/components/ui/button'
 import { Field, FieldError, FieldLabel } from '@/components/ui/field'
 import { Input } from '@/components/ui/input'
+import DocumentComparisons from '@/documents/DocumentComparisons'
+import { invoiceDocumentReturn } from '@/documents/documentNavigation'
 import { isAxiosError } from '@/lib/axiosApi'
 import {
   blankLine, detailFields, invoiceSchema, issueDate, lineFields, maxLineItems, totalFields, type InvoiceFormValues,
@@ -17,9 +19,9 @@ import { invoiceError, type InvoiceRecord } from './invoicesServices'
 import InvoiceEvidence from './InvoiceEvidence'
 import InvoiceReviewPanel, { InvoiceClassificationActions } from './InvoiceReviewPanel'
 import InvoiceSource from './InvoiceSource'
-import { formatInvoiceTotal, invoiceName, invoicePageClass, invoiceRegisterPath } from './invoicePresentation'
+import { formatInvoiceTotal, invoiceName, invoicePageClass, invoiceRegisterPath, invoiceSourcePath } from './invoicePresentation'
 import { reviewDraft, type ReviewField } from './invoiceReview'
-import { useClassifyInvoice, useInvoice, useSaveInvoice } from './useInvoices'
+import { useAcknowledgeComparison, useClassifyInvoice, useInvoice, useSaveInvoice } from './useInvoices'
 
 const linePageSize = 25
 const dateFields = ['data.invoice_date', 'end_date']
@@ -122,7 +124,9 @@ function DiscardDraft({ open, onKeep, onDiscard }: { open: boolean; onKeep: () =
 
 function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: () => Promise<InvoiceRecord | undefined> }) {
   const navigate = useNavigate()
-  const register = invoiceRegisterPath(useLocation().search)
+  const { search } = useLocation()
+  const documentReturn = invoiceDocumentReturn(search)
+  const register = documentReturn ?? invoiceRegisterPath(search)
   const allowNavigation = useRef(false)
   const [classificationRequest, setClassificationRequest] = useState<'invoice' | 'excluded'>()
   const [original, setOriginal] = useState(invoice)
@@ -134,14 +138,15 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
   const { fields, append, remove } = useFieldArray({ control: form.control, name: 'data.line_items' })
   const save = useSaveInvoice(original)
   const classification = useClassifyInvoice()
+  const acknowledgement = useAcknowledgeComparison()
   const { isDirty, errors } = form.formState
   const blocker = useBlocker(() => isDirty && !allowNavigation.current)
   const draft = useWatch({ control: form.control })
   const data = draft.data as InvoiceFormValues['data']
   const lineOffset = linePage * linePageSize
   const lastPage = Math.max(0, Math.ceil(fields.length / linePageSize) - 1)
-  const conflict = [save.error, classification.error].some((error) => isAxiosError(error) && error.response?.status === 409)
-  const busy = save.isPending || reloading || classification.isPending
+  const conflict = [save.error, classification.error, acknowledgement.error].some((error) => isAxiosError(error) && error.response?.status === 409)
+  const busy = save.isPending || reloading || classification.isPending || acknowledgement.isPending
   const excluded = original?.classification === 'excluded'
   const storedDate = original?.data.invoice_date
   const legacyDate = storedDate && !issueDate.safeParse(storedDate).success ? storedDate : undefined
@@ -171,7 +176,7 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
 
   function returnToRegister(notice: string) {
     allowNavigation.current = true
-    void navigate(register, { state: { invoiceNotice: notice } })
+    void navigate(register, { state: { invoiceNotice: notice, focusResult: Boolean(documentReturn) } })
   }
 
   async function classify(next: 'invoice' | 'excluded') {
@@ -195,6 +200,7 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
         form.reset(initialValues(latest))
         save.reset()
         classification.reset()
+        acknowledgement.reset()
       }
     } catch (error) {
       form.setError('root', { message: invoiceError(error, 'Could not reload the invoice.') })
@@ -250,7 +256,8 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
           {isDirty ? 'Unsaved changes' : original ? 'Saved invoice' : 'New invoice'}
         </p>
         <div className="flex flex-wrap gap-2">
-          <Button variant="outline" className="h-10" nativeButton={false} role="link" render={<Link to={register} />}>Cancel</Button>
+          <Button variant="outline" className="h-10" nativeButton={false} role="link"
+            render={<Link to={register} state={{ focusResult: Boolean(documentReturn) }} />}>Cancel</Button>
           {conflict ? (
             <Button type="button" className="h-10" disabled={busy} onClick={() => void reloadInvoice()}>
               {reloading ? 'Reloading…' : 'Discard changes and reload'}
@@ -276,6 +283,16 @@ function InvoiceForm({ invoice, reload }: { invoice?: InvoiceRecord; reload?: ()
             {classification.isError && !errors.root && <p role="alert" className="text-sm text-destructive">
               {invoiceError(classification.error, 'Could not classify the source section. Try again.')}
             </p>}
+            {original && !!original.comparisons?.length && <div className="space-y-2 border-t pt-3">
+              <h3 className="text-sm font-semibold">Source comparisons</h3>
+              <DocumentComparisons comparisons={original.comparisons} name={original.document_name ?? 'Original document'}
+                sourcePath={invoiceSourcePath(original)} sourceLabel={original.source_location?.label ?? original.source}
+                currency={original.data.currency} pending={acknowledgement.isPending} disabled={busy || conflict || isDirty}
+                onReview={(comparison) => acknowledgement.mutate({ record: original, comparison }, { onSuccess: setOriginal })} />
+              {acknowledgement.isError && <p role="alert" className="text-sm text-destructive">
+                {invoiceError(acknowledgement.error, 'Could not acknowledge the comparison.')}
+              </p>}
+            </div>}
             {!excluded && (
               showSourcePicker || errors.document_id ? (
                 <div className="space-y-2">
@@ -423,11 +440,13 @@ function ExistingInvoiceForm({ id }: { id: string }) {
 
 export default function InvoiceEditor() {
   const { invoiceId } = useParams()
-  const register = invoiceRegisterPath(useLocation().search)
+  const { search } = useLocation()
+  const documentReturn = invoiceDocumentReturn(search)
+  const register = documentReturn ?? invoiceRegisterPath(search)
   return (
     <section className={invoicePageClass}>
-      <Button variant="ghost" nativeButton={false} role="link" render={<Link to={register} />}>
-        <ArrowLeft aria-hidden="true" /> Invoices
+      <Button variant="ghost" nativeButton={false} role="link" render={<Link to={register} state={{ focusResult: Boolean(documentReturn) }} />}>
+        <ArrowLeft aria-hidden="true" /> {documentReturn ? 'Back to document' : 'Invoices'}
       </Button>
       {invoiceId ? <ExistingInvoiceForm key={invoiceId} id={invoiceId} /> : <InvoiceForm />}
     </section>

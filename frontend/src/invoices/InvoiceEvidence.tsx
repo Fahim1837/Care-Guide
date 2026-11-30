@@ -7,7 +7,7 @@ import { invoiceSourcePath } from './invoicePresentation'
 import { invoiceError, type InvoiceRecord } from './invoicesServices'
 import { useInvoiceSourcePdf } from './useInvoices'
 
-function SourcePdf({ file, page }: { file: Blob; page: number }) {
+export function SourcePdf({ file, page }: { file: Blob; page: number }) {
   const frame = useRef<HTMLIFrameElement>(null)
   const open = useRef<HTMLAnchorElement>(null)
   useEffect(() => {

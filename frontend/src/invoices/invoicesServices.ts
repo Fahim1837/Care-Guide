@@ -1,6 +1,6 @@
 import { axiosApi, isAxiosError } from '@/lib/axiosApi'
 import { issueDate, type InvoiceFormValues } from './invoiceSchema'
-import type { DocumentKind } from '@/documents/documentsServices'
+import type { Comparison, DocumentKind, ReviewReason } from '@/documents/documentsServices'
 
 type LineItem = InvoiceFormValues['data']['line_items'][number]
 type Header = Omit<InvoiceFormValues['data'], 'line_items'>
@@ -21,12 +21,14 @@ export type InvoiceSummary = {
   classification: InvoiceClassification
   issues: string[]
   review: boolean
+  review_reasons?: ReviewReason[]
   revision: number
   data: NullableFields<Pick<Header, 'invoice_number' | 'invoice_date' | 'customer' | 'supplier' | 'total' | 'currency'>>
 }
 
 export type InvoiceRecord = InvoiceSummary & {
   data: NullableFields<Header> & { line_items?: NullableFields<LineItem>[] }
+  comparisons?: Comparison[]
 }
 
 export type InvoicePage = { count: number; total_count: number; review_count: number; excluded_count: number; results: InvoiceSummary[] }
@@ -67,9 +69,17 @@ export function deleteInvoices(selection: InvoiceDeletion) {
     : axiosApi<void>({ url: detailUrl(selection.id), method: 'DELETE' })
 }
 
-export function classifyInvoice(invoice: InvoiceRecord, classification: Exclude<InvoiceClassification, 'unclassified'>) {
+export function classifyInvoice(invoice: Pick<InvoiceRecord, 'id' | 'revision'>, classification: Exclude<InvoiceClassification, 'unclassified'>) {
   return axiosApi<InvoiceRecord>({
     url: detailUrl(invoice.id), method: 'PATCH', data: { classification, revision: invoice.revision },
+  })
+}
+
+export function acknowledgeComparison(invoice: Pick<InvoiceRecord, 'id' | 'revision'>, comparison: Comparison) {
+  return axiosApi<InvoiceRecord>({
+    url: detailUrl(invoice.id), method: 'PATCH', data: {
+      revision: invoice.revision, comparison_id: comparison.invoice_id, comparison_version: comparison.version,
+    },
   })
 }
 

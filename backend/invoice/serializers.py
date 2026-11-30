@@ -1,9 +1,7 @@
-import re
-
 from rest_framework import serializers
 
 from documents.models import Invoice
-from documents.validation import SPREADSHEETS
+from documents.review import review_payload, review_reasons, source_location
 
 
 class InvoiceListQuerySerializer(serializers.Serializer):
@@ -63,39 +61,28 @@ class InvoiceUpdateSerializer(InvoiceWriteSerializer):
     classification = serializers.ChoiceField(
         choices=(Invoice.Classification.INVOICE, Invoice.Classification.EXCLUDED), required=False,
     )
+    comparison_id = serializers.UUIDField(required=False)
+    comparison_version = serializers.RegexField(r"\A[0-9a-f]{64}\Z", required=False)
+
+    def validate(self, attrs):
+        if {"comparison_id", "comparison_version"} & attrs.keys() and set(attrs) != {
+            "revision", "comparison_id", "comparison_version",
+        }:
+            raise serializers.ValidationError("Provide a comparison ID and version as a separate decision.")
+        return attrs
 
 
 class InvoiceSerializer(serializers.ModelSerializer):
     document_name = serializers.CharField(source="document.name", default=None)
     document_kind = serializers.CharField(source="document.kind", default=None)
-    source_location = serializers.SerializerMethodField()
+    source_location = serializers.SerializerMethodField(method_name="location")
 
-    def get_source_location(self, invoice):
-        if not invoice.document_id:
-            return None
-        source = invoice.source
-        document_kind = invoice.document.kind
-        if document_kind == "pdf":
-            match = re.fullmatch(r"Page (?P<start>[1-9]\d*)(?: – Page (?P<end>[1-9]\d*))?", source)
-            kind, prefix = "page", "Page"
-        elif document_kind in SPREADSHEETS:
-            match = re.fullmatch(r"(?P<sheet>.+?) · row (?P<start>[1-9]\d*)(?: – (?P=sheet) · row (?P<end>[1-9]\d*))?", source)
-            kind, prefix = "row", "Row"
-        else:
-            match = re.fullmatch(r"Image (?P<start>[1-9]\d*)(?: – Image (?P<end>[1-9]\d*))?", source)
-            kind, prefix = "image", "Image"
-        if not match:
-            return None
-        start, end = int(match["start"]), int(match["end"] or match["start"])
-        if end < start:
-            return None
-        label = f"{prefix} {start}" if start == end else f"{prefix}s {start}–{end}"
-        if kind == "row":
-            label = f"{match['sheet']} · {label}"
-        return {
-            "kind": kind, "start": start, "end": end, "label": label,
-            "first_label": source[:match.end("start")],
-        }
+    def location(self, invoice):
+        return source_location(invoice)
+
+    def to_representation(self, invoice):
+        data = super().to_representation(invoice)
+        return {**data, **review_payload(invoice, self.context["review"])}
 
     class Meta:
         model = Invoice
@@ -112,3 +99,8 @@ class InvoiceListSerializer(InvoiceSerializer):
         return {key: invoice.data.get(key) for key in (
             "invoice_number", "invoice_date", "customer", "supplier", "total", "currency",
         )}
+
+    def to_representation(self, invoice):
+        data = serializers.ModelSerializer.to_representation(self, invoice)
+        reasons = review_reasons(invoice, self.context["review"].comparisons(invoice, values=False))
+        return {**data, "review": bool(reasons), "review_reasons": reasons}

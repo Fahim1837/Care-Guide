@@ -1,12 +1,19 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { getDocumentFile, listDocuments } from '@/documents/documentsServices'
+import { getDocumentFile, listDocuments, type Comparison } from '@/documents/documentsServices'
 import {
-  classifyInvoice, deleteInvoices, downloadInvoicePdf, getInvoice, getInvoicePdf, listInvoices, saveInvoice,
+  acknowledgeComparison, classifyInvoice, deleteInvoices, downloadInvoicePdf, getInvoice, getInvoicePdf, listInvoices, saveInvoice,
   type InvoiceClassification, type InvoiceFilters, type InvoiceRecord,
 } from './invoicesServices'
 import type { InvoiceFormValues } from './invoiceSchema'
 
 const invoiceKey = ['invoices'] as const
+
+function invalidateReview(client: ReturnType<typeof useQueryClient>) {
+  return Promise.all([
+    client.invalidateQueries({ queryKey: invoiceKey }),
+    client.invalidateQueries({ queryKey: ['documents'] }),
+  ])
+}
 
 export function useInvoices(filters: InvoiceFilters) {
   return useQuery({
@@ -34,7 +41,7 @@ export function useSaveInvoice(invoice?: InvoiceRecord) {
   const client = useQueryClient()
   return useMutation({
     mutationFn: (values: InvoiceFormValues) => saveInvoice(values, invoice),
-    onSuccess: () => client.invalidateQueries({ queryKey: invoiceKey }),
+    onSuccess: () => invalidateReview(client),
   })
 }
 
@@ -42,7 +49,7 @@ export function useDeleteInvoices() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: deleteInvoices,
-    onSuccess: () => client.invalidateQueries({ queryKey: invoiceKey }),
+    onSuccess: () => invalidateReview(client),
   })
 }
 
@@ -50,14 +57,18 @@ export function useClassifyInvoice() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ record, classification }: {
-      record: InvoiceRecord; classification: Exclude<InvoiceClassification, 'unclassified'>
+      record: Pick<InvoiceRecord, 'id' | 'revision'>; classification: Exclude<InvoiceClassification, 'unclassified'>
     }) => classifyInvoice(record, classification),
-    onSuccess: async () => {
-      await Promise.all([
-        client.invalidateQueries({ queryKey: invoiceKey }),
-        client.invalidateQueries({ queryKey: ['documents'] }),
-      ])
-    },
+    onSuccess: () => invalidateReview(client),
+  })
+}
+
+export function useAcknowledgeComparison() {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: ({ record, comparison }: { record: Pick<InvoiceRecord, 'id' | 'revision'>; comparison: Comparison }) =>
+      acknowledgeComparison(record, comparison),
+    onSuccess: () => invalidateReview(client),
   })
 }
 

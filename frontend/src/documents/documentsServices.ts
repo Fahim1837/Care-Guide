@@ -1,4 +1,5 @@
 import { axiosApi, isAxiosError } from '@/lib/axiosApi'
+import type { InvoiceClassification, InvoiceRecord, SourceLocation } from '@/invoices/invoicesServices'
 
 export const documentKinds = ['pdf', 'jpg', 'jpeg', 'png', 'tif', 'tiff', 'csv', 'xls', 'xlsx'] as const
 export type DocumentKind = typeof documentKinds[number]
@@ -19,6 +20,10 @@ export type DocumentSummary = {
   error: string
   created: string
   invoice_count: number | null
+  numbered_count?: number
+  classification_count?: number
+  review_count?: number
+  match?: { kind: 'filename' | 'concept' | 'invoice' | 'source'; text: string; invoice_id?: string; position?: number; source_label?: string }
   score?: number
 }
 export type DocumentPage = {
@@ -27,35 +32,37 @@ export type DocumentPage = {
   status_counts: Record<DocumentFilters['status'], number>
   deletable_count: number
 }
+export type ReviewReason = 'classification' | 'validation' | 'mismatch' | 'duplicate'
+export type Comparison = {
+  document_id: string
+  invoice_id: string
+  name: string
+  source: string
+  source_label: string
+  type: string
+  status: 'match' | 'mismatch' | 'duplicate'
+  fields: string[]
+  values: Record<string, { current: unknown; other: unknown; difference: string | null }>
+  currency?: string | null
+  version: string | null
+  resolved: boolean
+}
 export type ExtractedInvoice = {
   id: string
   source: string
   review: boolean
+  review_reasons?: ReviewReason[]
   issues: string[]
-  data: {
-    invoice_number?: string | null
-    invoice_date?: string | null
-    supplier?: string | null
-    customer?: string | null
-    subtotal?: string | null
-    tax?: string | null
-    total?: string | null
-    currency?: string | null
-    line_items?: { description?: string | null; quantity?: string | null; unit_price?: string | null; amount?: string | null }[]
-  }
-  comparisons: {
-    document_id: string
-    invoice_id: string
-    name: string
-    source: string
-    type: string
-    status: 'match' | 'mismatch' | 'duplicate'
-    fields: string[]
-  }[]
+  source_location?: SourceLocation | null
+  data: InvoiceRecord['data']
+  classification: InvoiceClassification
+  revision: number
+  comparisons: Comparison[]
 }
 export type DocumentDetail = DocumentSummary & {
   source_count: number
   excluded_count?: number
+  result_offset?: number
   invoices: ExtractedInvoice[]
   events: { kind: string; created: string; message: string; details: Record<string, unknown> }[]
 }
@@ -90,8 +97,12 @@ export function uploadDocuments(files: File[]) {
   return axiosApi<{ results: DocumentSummary[] }>({ url: base, method: 'POST', data })
 }
 
-export function getDocument(id: string, offset: number, limit: number, signal: AbortSignal) {
-  return axiosApi<DocumentDetail>({ url: detail(id), params: { offset, limit }, signal })
+export function getDocumentBatch(ids: string[], signal: AbortSignal) {
+  return axiosApi<DocumentPage>({ url: base, params: { ids: ids.join(',') }, signal })
+}
+
+export function getDocument(id: string, offset: number, limit: number, signal: AbortSignal, result?: string) {
+  return axiosApi<DocumentDetail>({ url: detail(id), params: { offset, limit, result }, signal })
 }
 
 export function getDocumentSource(id: string, source: number | string, signal: AbortSignal) {
