@@ -22,6 +22,8 @@ __pycache__/
 htmlcov/
 /backend/db.sqlite3
 /backend/db.sqlite3-*
+/backend/db.uuid7.sqlite3
+/backend/db.uuid7.sqlite3-*
 
 # Frontend dependencies and build output
 node_modules/

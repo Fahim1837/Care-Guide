@@ -9,9 +9,9 @@ Use the supplied Ledger Intake screenshots as the visual reference and the `Care
 | Sign in | `/` and `/login` | `POST /api/auth/login/` with username and password |
 | Register | `/register` | `POST /api/auth/register/` with first name, last name, email, password and confirmation |
 | Verify email | `/verify-email` | `POST /api/auth/verify/` with email and code, and `POST /api/auth/resend/` with email |
-| Forgot password | `/forgot-password` | Proposed `POST /api/auth/forgot-password/` with email |
+| Forgot password | `/forgot-password` | `POST /api/auth/forgot-password/` with email |
 
-The reference backend exposes `/api/auth/demo/`, `/api/auth/google/start/`, and `/api/auth/google/complete/`. This workspace's Django URL configuration does not yet expose the `/api/auth/` endpoints. The proposed recovery endpoint accepts an email and returns a successful JSON object regardless of account existence. Display request failures and preserve input when the backend is unavailable. Only display the recovery confirmation after a successful response. The Documents and Invoices routes render public placeholders for now.
+The [backend authentication spec](../backend/authentication.md) documents the Django endpoints for Recruiter autofill, Google sign-in, and password recovery. The recovery endpoint accepts an email and returns the same successful JSON response regardless of account existence. Display request failures and preserve input when the backend is unavailable. Only display the recovery confirmation after a successful response. The Documents and Invoices routes render public placeholders for now.
 
 ## Acceptance criteria
 
@@ -30,7 +30,8 @@ The reference backend exposes `/api/auth/demo/`, `/api/auth/google/start/`, and 
 - [x] Wire shared HTTP/query clients, service calls, and route providers.
 - [x] Add schema boundary and API interaction coverage. Run tests, lint, and build.
 - [x] Check all four screens at a mobile viewport and smoke-test direct routes through Nginx.
-- [ ] Verify the full authentication flow once the Django endpoints are available.
+- [x] Verify the frontend authentication API contract against the Django routes and run both authentication test suites.
+- [ ] Verify authentication end to end in a browser with configured Google OAuth and live email delivery.
 - [x] Add a failing registration test for the live meter in AC-6.
 - [x] Adapt the supplied `PasswordStrength.tsx` and widen the registration card.
 - [x] Run the frontend tests, lint, and build.
@@ -43,3 +44,5 @@ The initial seven cases failed against the placeholder app. The final suite pass
 For AC-6, the new registration test first failed because the accessible meter was missing. After implementation, all 11 tests, lint, and the production build passed.
 
 The focus and eight-character boundary assertions failed against the previous behavior. After the update, all 11 tests, lint, and the production build passed.
+
+The Django URL resolver confirmed all eight frontend authentication API paths and HTTP methods. All eight Django authentication tests passed, covering registration, sign-in, verification and resend, Recruiter autofill, password reset, and the Google callback. All 11 frontend tests passed. The backend suite uses in-memory email and a mocked Google exchange, and the frontend suite mocks API responses.

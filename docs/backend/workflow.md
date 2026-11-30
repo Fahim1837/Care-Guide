@@ -39,7 +39,9 @@ Use this structure for each feature spec.
 Use Django REST framework (DRF) for API development. Reuse its routing, validation, authentication, permissions, and response handling to ship features faster. Use Django for models, migrations, settings, and the admin.
 
 - **`views.py`** holds API views as DRF ViewSets. Choose a ViewSet that exposes only the actions in the API contract, and keep authentication, permissions, and queryset scoping explicit where the feature needs them.
-- **`urls.py`** maps feature paths to ViewSet actions with Django's `path()` and the ViewSet's `as_view()`. Mount each app's URL configuration in `config/urls.py`. DRF routers are permitted only in `config/`.
+- **`urls.py`** registers authentication ViewSets with `DefaultRouter`. Other feature apps map paths explicitly. Mount each app's URL configuration in `config/urls.py`.
+- **`models.py`** uses the abstract `config.models.BaseModel` for project models. It supplies the UUIDv7 primary key and creation and update timestamps.
+- **`backend/utils/`** holds standalone utility functions.
 - **`serializers.py`** holds the app's serializers. Define request validation and response fields here. Use `ModelSerializer` for model-backed data and `Serializer` for payloads with their own shape. Declare the fields the API exposes.
 - **`tests.py`** holds the app's API tests using DRF's `APITestCase`. Exercise the endpoints through the API client using named routes.
 

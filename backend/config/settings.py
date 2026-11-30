@@ -11,6 +11,7 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+from datetime import timedelta
 from pathlib import Path
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
@@ -62,9 +63,27 @@ INSTALLED_APPS = [
 ]
 
 REST_FRAMEWORK = {
+    "DEFAULT_AUTHENTICATION_CLASSES": [
+        "rest_framework_simplejwt.authentication.JWTAuthentication",
+        "rest_framework.authentication.SessionAuthentication",
+    ],
     "DEFAULT_PERMISSION_CLASSES": ["rest_framework.permissions.IsAuthenticated"],
     "DEFAULT_RENDERER_CLASSES": ["rest_framework.renderers.JSONRenderer"],
 }
+
+AUTH_USER_MODEL = "authentication.User"
+SIMPLE_JWT = {
+    "ACCESS_TOKEN_LIFETIME": timedelta(hours=8),
+    "CHECK_REVOKE_TOKEN": True,
+}
+
+PUBLIC_APP_URL = environment.get("PUBLIC_APP_URL")
+if PUBLIC_APP_URL:
+    PUBLIC_APP_URL = PUBLIC_APP_URL.rstrip("/")
+RECRUITER_PASSWORD = None if PRODUCTION else environment.get("RECRUITER_PASSWORD")
+GOOGLE_CLIENT_ID = environment.get("GOOGLE_CLIENT_ID")
+GOOGLE_CLIENT_SECRET = environment.get("GOOGLE_CLIENT_SECRET")
+PASSWORD_RESET_TIMEOUT = 60 * 60
 
 CELERY_BROKER_URL = environment.get("CELERY_BROKER_URL")
 CELERY_TASK_IGNORE_RESULT = True
@@ -107,7 +126,7 @@ WSGI_APPLICATION = 'config.wsgi.application'
 DATABASES = {
     'default': {
         'ENGINE': 'django.db.backends.sqlite3',
-        'NAME': BASE_DIR / 'db.sqlite3',
+        'NAME': BASE_DIR / 'db.uuid7.sqlite3',
     }
 }
 
