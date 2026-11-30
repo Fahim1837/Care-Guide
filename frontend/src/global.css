@@ -152,3 +152,20 @@
     @apply font-sans;
     }
 }
+
+.workspace,
+[data-slot='sidebar'][data-mobile='true'] {
+  --sidebar: #142921;
+  --sidebar-foreground: #edf8f4;
+  --sidebar-primary: #a9e8d7;
+  --sidebar-primary-foreground: #173d31;
+  --sidebar-accent: #24483b;
+  --sidebar-accent-foreground: #fff;
+  --sidebar-border: #345247;
+  --sidebar-ring: #a9e8d7;
+  --background: #f1f6f5;
+}
+
+.dark .workspace {
+  --background: #151f1c;
+}

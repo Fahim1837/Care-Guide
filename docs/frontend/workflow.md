@@ -68,14 +68,14 @@ Keep schemas near the feature that owns the rules. Define constraints and user-f
 
 ### Axios and TanStack Query
 
-Keep Axios calls in the feature's `*Services.ts` file and reuse the client from `@/lib/axiosApi`. Keep the deployed `/api` proxy in mind when choosing the API base URL. Set up one stable `QueryClient` in `@/lib/queryClients` and mount `QueryClientProvider` at the app entry point when the first feature needs server state. Define feature queries and mutations in the feature's `use*.ts` file.
+Call `axiosApi<T>({ url, method, data })` from feature `*Services.ts` files. The shared function returns response data and adds the current Bearer token by default. Mark public endpoints with `access: 'public'`. See [shared API requests](shared-api-client.md) for local and deployed base URLs. Set up one stable `QueryClient` in `@/lib/queryClients` and mount `QueryClientProvider` at the app entry point when the first feature needs server state. Define feature queries and mutations in the feature's `use*.ts` file.
 
 - Use `useQuery` for reads. Include every request input that affects the result in the query key, such as the resource ID or active filters. Enable dependent queries once their required inputs are available. Render loading, error, empty, and populated states as specified. [TanStack Query keys](https://tanstack.com/query/v5/docs/framework/react/guides/query-keys)
 - Use `useMutation` for creates, updates, and deletes. Trigger the mutation from the relevant user action or validated form submission. Use `isPending` for submission feedback and handle failure in the feature UI. On success, invalidate affected query keys and return or await the invalidation promise when the workflow depends on refreshed data. [Invalidation from mutations](https://tanstack.com/query/v5/docs/framework/react/guides/invalidations-from-mutations)
 
 ### React Router DOM
 
-Use `BrowserRouter` at the app entry point and define page routes with `Routes` and `Route`. Keep shared paths and path builders in `src/lib/routes.ts` as routes are added. Use `Link` or `NavLink` for navigation, `useNavigate` for redirects following an action, and `useParams` or `useSearchParams` to read URL state. Give unmatched routes a fallback page. Test routing with `MemoryRouter` and explicit `initialEntries`. Smoke-test a direct load of a nested route through Docker once the app has one, using the existing Nginx SPA fallback. [React Router v7](https://reactrouter.com/7.18.7/api/declarative-routers/MemoryRouter)
+Define the `createBrowserRouter` route tree, shared paths, and path builders in `src/lib/routes.ts`. Mount the router with `RouterProvider` and place authenticated routes under the private workspace layout. Use `Link` or `NavLink` for navigation, `useNavigate` for redirects following an action, and `useParams` or `useSearchParams` to read URL state. Give unmatched routes a fallback page. Test routing with an explicit initial location and a fresh router for each test. Smoke-test a direct load of a nested route through Docker once the app has one, using the existing Nginx SPA fallback. [React Router v7](https://reactrouter.com/7.18.7/api/declarative-routers/MemoryRouter)
 
 ## Unit and component testing
 

@@ -1,4 +1,4 @@
-import { useMutation } from '@tanstack/react-query'
+import { useMutation, useQuery } from '@tanstack/react-query'
 import * as auth from './authenticationServices'
 
 export const useSignIn = () => useMutation({ mutationFn: async (values: Parameters<typeof auth.signIn>[0]) => {
@@ -12,3 +12,11 @@ export const useGoogleSignIn = () => useMutation({ mutationFn: async () => {
   auth.saveSession(await auth.completeGoogleSignIn())
 } })
 export const usePasswordReset = () => useMutation({ mutationFn: auth.requestPasswordReset })
+
+export function useWorkspaceProfile(token: string) {
+  return useQuery({
+    queryKey: ['workspace-profile', token],
+    queryFn: ({ signal }) => auth.getWorkspaceProfile(signal),
+    retry: false,
+  })
+}

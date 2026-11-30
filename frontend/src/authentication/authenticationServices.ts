@@ -1,6 +1,5 @@
-import { isAxiosError } from 'axios'
 import type { z } from 'zod'
-import { axiosApi } from '@/lib/axiosApi'
+import { axiosApi, isAxiosError } from '@/lib/axiosApi'
 import { authEndpoints } from '@/lib/routes'
 import type { loginSchema, registrationSchema } from './authenticationSchemas'
 
@@ -8,12 +7,9 @@ type Credentials = z.infer<typeof loginSchema>
 type Message = { message: string }
 type Session = { token: string }
 
-export const pendingEmailKey = 'care-guide.pending-email'
+export { clearSession, getSessionToken, saveSession } from '@/lib/axiosApi'
 
-export function saveSession({ token }: Session) {
-  if (!token) throw new Error('The authentication server returned an invalid response.')
-  sessionStorage.setItem('care-guide.session-token', token)
-}
+export const pendingEmailKey = 'care-guide.pending-email'
 
 export function authError(error: unknown) {
   if (isAxiosError<{ error?: string; detail?: string }>(error)) {
@@ -23,8 +19,8 @@ export function authError(error: unknown) {
   return error instanceof Error ? error.message : 'Something went wrong. Please try again.'
 }
 
-async function post<T>(path: string, payload: object): Promise<T> {
-  const { data } = await axiosApi.post<T>(path, payload)
+async function post<T>(url: `/api/${string}`, payload: object): Promise<T> {
+  const data = await axiosApi<T>({ url, method: 'post', data: payload, access: 'public' })
   if (typeof data !== 'object' || data === null) {
     throw new Error('The authentication service is unavailable. Please try again later.')
   }
@@ -54,7 +50,7 @@ export function resendCode(email: string) {
 }
 
 export async function getRecruiterCredentials() {
-  const { data } = await axiosApi.get<Credentials>(authEndpoints.recruiter)
+  const data = await axiosApi<Credentials>({ url: authEndpoints.recruiter, access: 'public' })
   if (!data?.username || !data.password) throw new Error('Recruiter autofill is unavailable.')
   return data
 }
@@ -65,4 +61,15 @@ export function completeGoogleSignIn() {
 
 export function requestPasswordReset(values: { email: string }) {
   return post<object>(authEndpoints.forgotPassword, values)
+}
+
+export async function getWorkspaceProfile(signal: AbortSignal) {
+  const data = await axiosApi<{ display_name: string }>({
+    url: authEndpoints.profile,
+    signal,
+  })
+  if (typeof data?.display_name !== 'string' || !data.display_name.trim()) {
+    throw new Error('The authentication server returned an invalid profile.')
+  }
+  return data
 }
