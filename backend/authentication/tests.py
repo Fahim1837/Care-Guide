@@ -11,6 +11,7 @@ from django.contrib.auth import get_user_model
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
+from django.urls import reverse
 from django.utils import timezone
 from rest_framework.exceptions import AuthenticationFailed
 from rest_framework.test import APIRequestFactory, APITestCase
@@ -185,3 +186,22 @@ class AuthenticationTests(APITestCase):
             response = self.client.get("/api/auth/google/callback/", {"code": "code", "state": state})
         self.assertTrue(response.url.endswith("/#google-error"))
         self.assertEqual(self.post_auth("google/complete", {}).status_code, 401)
+
+    def test_workspace_profile_requires_token_and_returns_account_name(self):
+        path = reverse("auth-profile-me")
+        self.assertEqual(self.client.get(path).status_code, 401)
+        self.client.credentials(HTTP_AUTHORIZATION="Bearer invalid")
+        self.assertEqual(self.client.get(path).status_code, 401)
+
+        user = get_user_model().objects.create_user(
+            "ada", first_name="Ada", last_name="Lovelace",
+        )
+        self.client.credentials(HTTP_AUTHORIZATION=f"Bearer {AccessToken.for_user(user)}")
+        response = self.client.get(path)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.data, {"display_name": "Ada Lovelace"})
+        self.assertEqual(response["Cache-Control"], "no-store")
+
+        user.first_name = user.last_name = ""
+        user.save(update_fields=["first_name", "last_name"])
+        self.assertEqual(self.client.get(path).data, {"display_name": "ada"})

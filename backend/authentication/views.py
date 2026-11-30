@@ -24,10 +24,11 @@ from rest_framework import serializers
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
 from rest_framework.parsers import JSONParser
-from rest_framework.permissions import AllowAny
+from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.throttling import AnonRateThrottle
 from rest_framework.viewsets import ViewSet
+from rest_framework_simplejwt.authentication import JWTAuthentication
 from rest_framework_simplejwt.tokens import AccessToken
 
 from utils.verification import (
@@ -46,6 +47,7 @@ from .serializers import (
     LoginSerializer,
     RegistrationSerializer,
     VerificationSerializer,
+    WorkspaceProfileSerializer,
 )
 
 RECRUITER_USERNAME = "Recruiter"
@@ -303,3 +305,11 @@ class PasswordRecoveryViewSet(PublicAuthViewSet):
         view = ResetPasswordView()
         view.setup(request._request, **kwargs)
         return view.dispatch(request._request, **kwargs)
+
+class ProfileViewSet(ViewSet):
+    authentication_classes = [JWTAuthentication]
+    permission_classes = [IsAuthenticated]
+
+    @action(detail=False)
+    def me(self, request):
+        return Response(WorkspaceProfileSerializer(request.user).data, headers={"Cache-Control": "no-store"})
