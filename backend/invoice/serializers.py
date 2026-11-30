@@ -9,6 +9,15 @@ class InvoiceListQuerySerializer(serializers.Serializer):
     limit = serializers.IntegerField(min_value=1, max_value=100, default=25)
 
 
+class InvoiceBulkDeleteSerializer(serializers.Serializer):
+    ids = serializers.ListField(child=serializers.UUIDField(), min_length=1, max_length=100)
+
+    def validate_ids(self, ids):
+        if len(ids) != len(set(ids)):
+            raise serializers.ValidationError("Provide unique invoice IDs.")
+        return ids
+
+
 class InvoiceTextField(serializers.CharField):
     def to_internal_value(self, data):
         if not isinstance(data, str):

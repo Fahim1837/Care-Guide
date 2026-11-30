@@ -86,6 +86,7 @@ class InvoiceAPITests(APITestCase):
             "line_items": [{"description": f"Service row {index}"} for index in range(125)],
         })
         self.assertEqual(created.status_code, 201)
+        rendered_text = []
         for name, disposition in (("preview", "inline"), ("download", "attachment")):
             response = self.client.get(self.route(name, created.data["id"]), HTTP_ACCEPT="application/pdf")
             self.assertEqual(response.status_code, 200)
@@ -99,6 +100,26 @@ class InvoiceAPITests(APITestCase):
             self.assertIn("Example <Company>", text)
             self.assertIn("125.00", text)
             self.assertIn("Service row 124", text)
+            self.assertIn("BILL TO", text)
+            self.assertIn("UNIT PRICE", text)
+            self.assertIn("AMOUNT", text)
+            rendered_text.append(text)
+        self.assertEqual(*rendered_text)
+
+    def test_pdf_preserves_long_values_in_narrow_columns(self):
+        self.client.force_authenticate(self.owner)
+        long_value = "W" * 496 + "ENDW"
+        created = self.create(data={
+            "supplier": long_value,
+            "total": long_value,
+            "line_items": [dict.fromkeys(("description", "quantity", "unit_price", "amount"), long_value)],
+        })
+        response = self.client.get(self.route("preview", created.data["id"]))
+        self.assertEqual(response.status_code, 200)
+        with pymupdf.open(stream=response.content, filetype="pdf") as pdf:
+            text = "".join(page.get_text() for page in pdf).replace("\n", "")
+            self.assertEqual(text.count("ENDW"), 6)
+            self.assertEqual(text.count("W"), 497 * 6)
 
     def test_bulk_delete_is_atomic_and_preserves_source_documents(self):
         bulk = self.route("bulk-delete")
@@ -120,5 +141,5 @@ class InvoiceAPITests(APITestCase):
         response = self.client.post(bulk, {"ids": [first, second]}, format="json")
         self.assertEqual(response.status_code, 204)
         self.assertEqual(response.content, b"")
-        self.assertEqual(list(Invoice.objects.values_list("pk", flat=True))[0].hex, foreign.replace("-", ""))
+        self.assertEqual([str(key) for key in Invoice.objects.values_list("pk", flat=True)], [foreign])
         self.assertTrue(Document.objects.filter(pk=self.source.pk).exists())

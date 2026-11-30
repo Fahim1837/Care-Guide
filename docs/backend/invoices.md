@@ -33,8 +33,7 @@ Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If
 2. Clients can create manual or linked invoices. Invalid payloads and foreign source links have no persisted effect.
 3. PATCH updates only supplied values, increments revision, updates review/search state and records linked corrections. Stale writes return 409.
 4. DELETE removes the invoice while preserving its source.
-5. Preview and download return readable PDFs of the same saved invoice, including line items across multiple pages, with the requested dispositions.
-
+5. Preview and download return the same saved invoice as a PDF with billing parties, item columns, and totals. Line items and long values remain readable across multiple pages. Each endpoint uses its documented disposition.
 6. Bulk delete removes all requested owned invoices and preserves sources. Invalid, missing, or foreign IDs leave the selection intact.
 
 ## TODOs
@@ -44,8 +43,9 @@ Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If
 - [x] Verify AC5 with parsed PDF API tests.
 - [x] Add data migration, serializers, routes and PDF rendering.
 - [x] Run full backend and Nginx/Compose verification.
-
-- [ ] Test and implement AC6. Include the new route in the Nginx smoke check.
+- [x] Extend AC5 with document layout, preview/download parity, and long-value PDF tests.
+- [x] Test AC6 with bulk deletion validation, ownership, atomicity, and source preservation.
+- [x] Implement bulk deletion and add its route to the Nginx smoke check.
 
 ## Verification
 
@@ -53,4 +53,7 @@ Bulk deletion is synchronous and atomic. Invalid or duplicate IDs return 400. If
 - Green. `python manage.py test invoice documents --noinput` passed all 11 focused tests. `python manage.py check` and `python manage.py makemigrations --check --dry-run` passed. `python manage.py test --noinput` passed all 28 tests.
 - A migration smoke test created a linked invoice on the original schema and verified that migration preserved its ID, data and source, backfilled the source owner, and allowed standalone invoices.
 - Both Docker images built. The isolated production Compose stack passed Nginx checks for unauthenticated invoice requests, authenticated invoice creation, PDF preview and PDF download. The smoke test parsed the returned PDFs and checked their content, dispositions and cache headers.
+- Invoice section Red. The bulk delete test failed with 501 on authenticated requests. The PDF layout test failed at the billing heading assertion, and a PDF probe exposed clipping in long unbroken values.
+- Invoice section Green. `python manage.py check` and `python manage.py makemigrations --check --dry-run` passed. `python manage.py test --noinput` passed all 30 tests.
+- Both production images built. An isolated Compose run through Nginx verified authenticated creation, revision updates, inline and attachment PDFs with matching content, single deletion, and atomic bulk deletion. An unauthenticated bulk request returned 401.
 

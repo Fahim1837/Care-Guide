@@ -2,7 +2,7 @@ import re
 
 from django.db import transaction
 from django.db.models import F, Q
-from django.http import HttpResponse
+from django.http import Http404, HttpResponse
 from django.shortcuts import get_object_or_404
 from django.utils.decorators import method_decorator
 from django.utils.http import content_disposition_header
@@ -17,6 +17,7 @@ from documents.validation import checks, identity, invoice_vector
 
 from .pdf import render_invoice
 from .serializers import (
+    InvoiceBulkDeleteSerializer,
     InvoiceListQuerySerializer,
     InvoiceListSerializer,
     InvoiceSerializer,
@@ -111,7 +112,16 @@ class InvoiceViewSet(ViewSet):
         return Response(status=status.HTTP_204_NO_CONTENT)
 
     def bulk_delete(self, request):
-        return Response(status=status.HTTP_501_NOT_IMPLEMENTED)
+        payload = InvoiceBulkDeleteSerializer(data=request.data)
+        payload.is_valid(raise_exception=True)
+        ids = payload.validated_data["ids"]
+        records = self.invoices().select_related(None).filter(pk__in=ids)
+        with transaction.atomic():
+            owned_ids = list(records.select_for_update().order_by("pk").values_list("pk", flat=True))
+            if len(owned_ids) != len(ids):
+                raise Http404("One or more selected invoices could not be found.")
+            records.delete()
+        return Response(status=status.HTTP_204_NO_CONTENT)
 
     @method_decorator(never_cache)
     def preview(self, request, invoice_id):

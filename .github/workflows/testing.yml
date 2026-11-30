@@ -53,7 +53,9 @@ jobs:
         run: |
           docker compose pull redis
           docker compose up -d --pull never --wait --wait-timeout 90
-          for route in / /login /register /verify-email /forgot-password /documents /invoices /admin/login/ /static/admin/css/base.css; do
+          missing_id=00000000-0000-0000-0000-000000000000
+          for route in / /login /register /verify-email /forgot-password /documents /invoices /invoices/new \
+            "/invoices/$missing_id/edit" "/invoices/$missing_id/preview" /admin/login/ /static/admin/css/base.css; do
             status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
               --header 'X-Forwarded-Proto: https' --output /dev/null --write-out '%{http_code}' \
               "http://127.0.0.1:3000${route}")
@@ -65,13 +67,16 @@ jobs:
           status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
             --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/api/auth/me/)
           test "$status" = 401
-          missing_id=00000000-0000-0000-0000-000000000000
           for route in /api/documents/ "/api/document-deletions/$missing_id/" /api/invoices/ \
             "/api/invoices/$missing_id/preview/" "/api/invoices/$missing_id/download/"; do
             status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
               --output /dev/null --write-out '%{http_code}' "http://127.0.0.1:3000${route}")
             test "$status" = 401
           done
+          status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
+            --header 'Content-Type: application/json' --data '{"ids":[]}' \
+            --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/api/invoices/bulk-delete/)
+          test "$status" = 401
       - name: Show service logs
         if: failure()
         run: docker compose logs
