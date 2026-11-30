@@ -47,3 +47,9 @@ class VerificationSerializer(EmailSerializer):
         if ("code" in attrs) == ("link" in attrs):
             raise serializers.ValidationError("Enter a code or use the verification link.")
         return attrs
+
+class WorkspaceProfileSerializer(serializers.Serializer):
+    display_name = serializers.SerializerMethodField()
+
+    def get_display_name(self, user):
+        return user.get_full_name() or user.get_username()

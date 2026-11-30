@@ -47,7 +47,7 @@ jobs:
       - name: Smoke test the stack
         run: |
           docker compose up -d --pull never --wait --wait-timeout 90
-          for route in / /login /register /verify-email /forgot-password /admin/login/ /static/admin/css/base.css; do
+          for route in / /login /register /verify-email /forgot-password /documents /invoices /admin/login/ /static/admin/css/base.css; do
             status=$(curl --fail --silent --show-error --retry 5 --retry-connrefused \
               --header 'X-Forwarded-Proto: https' --output /dev/null --write-out '%{http_code}' \
               "http://127.0.0.1:3000${route}")
@@ -56,6 +56,9 @@ jobs:
           status=$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
             http://127.0.0.1:3000/admin/login/)
           test "$status" = 301
+          status=$(curl --silent --show-error --header 'X-Forwarded-Proto: https' \
+            --output /dev/null --write-out '%{http_code}' http://127.0.0.1:3000/api/auth/me/)
+          test "$status" = 401
       - name: Show service logs
         if: failure()
         run: docker compose logs
