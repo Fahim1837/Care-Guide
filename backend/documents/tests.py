@@ -1,17 +1,18 @@
 import json
 from io import BytesIO
-from os import environ
 from pathlib import Path
 from shutil import which
 from tempfile import TemporaryDirectory
-from unittest import skipUnless
 from unittest.mock import patch
+from urllib.error import HTTPError
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
 from django.test import TestCase, override_settings
 from django.urls import reverse
 from PIL import Image
+from pytesseract import TesseractNotFoundError
 from rest_framework.test import APITestCase
 
 from .extraction import FIELDS, normalize
@@ -252,8 +253,9 @@ class DocumentTaskTests(TestCase):
         conflicting = workbook.invoices.get(data__invoice_number="DEMO-00001")
         self.assertIn("Subtotal plus tax differs from total.", conflicting.issues)
 
-    @skipUnless(which(environ.get("TESSERACT_CMD", "tesseract")), "Tesseract is required for OCR fixtures.")
     def test_scanned_pdf_and_image_frames_use_ocr(self):
+        if not which(settings.TESSERACT_CMD or "tesseract"):
+            self.skipTest("Tesseract is required for OCR fixtures.")
         for name, reference, label in [
             ("08-invoice.jpg", "DEMO-10008", "Image 1"),
             ("09-low-contrast.png", "DEMO-10009", "Image 1"),
@@ -277,6 +279,41 @@ class DocumentTaskTests(TestCase):
         self.assertEqual(damaged.status, "failed")
         self.assertIn("damaged", damaged.error)
         self.assertFalse(damaged.invoices.exists())
+
+    @override_settings(OPENAI_API_KEY="rejected-key")
+    def test_openai_authentication_failure_uses_local_extraction(self):
+        error = HTTPError("https://api.openai.com", 401, "Unauthorized", {}, None)
+        with patch("documents.extraction.urlopen", side_effect=error) as send:
+            document = self.process_fixture("06-conflicting-register.xlsx")
+        self.assertEqual(document.status, "completed", document.error)
+        send.assert_called_once()
+        self.assertEqual(set(document.invoices.values_list("data__invoice_number", flat=True)), {
+            "DEMO-00001", "DEMO-10006",
+        })
+        fallback = document.events.get(kind="extraction", details__mode="local")
+        self.assertEqual(fallback.details["reason"], "provider_authentication")
+
+    @override_settings(TESSERACT_CMD="configured-tesseract")
+    def test_explicit_ocr_command_is_used(self):
+        def recognize(*args, **kwargs):
+            from pytesseract.pytesseract import tesseract_cmd
+
+            self.assertEqual(tesseract_cmd, "configured-tesseract")
+            return "Invoice Number: SCAN-1\nTotal: 25"
+
+        with patch("documents.parsing.pytesseract.image_to_string", side_effect=recognize):
+            document = self.process_fixture("08-invoice.jpg")
+        self.assertEqual(document.status, "completed", document.error)
+        self.assertEqual(document.invoices.get().data["invoice_number"], "SCAN-1")
+
+    def test_missing_ocr_reports_configuration_error(self):
+        with patch("documents.parsing.pytesseract.image_to_string", side_effect=TesseractNotFoundError):
+            document = self.process_fixture("11-image-only.pdf")
+        self.assertEqual(document.status, "failed")
+        self.assertIn("Tesseract", document.error)
+        self.assertEqual(document.events.get(kind="failed").message, document.error)
+        self.assertTrue(document.file.storage.exists(document.file.name))
+        self.assertFalse(document.invoices.exists())
 
     @override_settings(OPENAI_API_KEY="test-key", OPENAI_MODEL="test-model")
     def test_openai_extracts_a_structured_invoice(self):

@@ -36,14 +36,33 @@ Processing publishes after commit and persists original files, parsed sources, i
 5. Explicit and filtered deletion create pollable jobs and reject active, missing or stale selections.
 6. Workers persist parsed results, report processing failures, and remove database records and files on deletion. Repeated delivery preserves the result.
 
+### Extraction dependency recovery
+
+The reference project supports choosing local extraction and expects Tesseract on `PATH` or in the process environment. This workspace uses the existing local parser to recover from the observed provider authentication failure, and discovers a standard Windows OCR installation. The upload, detail, and retry routes retain their existing fields, permissions, and status codes.
+
+7. When OpenAI returns HTTP 401, the worker persists local results for the affected invoice and continues locally for the rest of that document. Document activity records the fallback without exposing credentials or provider response content.
+8. An image or scanned PDF can complete when Tesseract is installed under Program Files on Windows and absent from `PATH`. An explicit `TESSERACT_CMD` from the process environment or `.env.development` takes precedence.
+9. When OCR cannot find the configured executable, the document detail reports the missing dependency in `error`. The original upload is available for retry after worker configuration is repaired.
+
 ## TODOs
 
 - [ ] Run API tests for AC1�AC5 in Red and Green.
 - [x] Run worker tests for AC6, including the OpenAI request with a mocked response.
 - [x] Add models, migration, serializers, ViewSets, extraction and tasks.
 - [x] Verify backend and Nginx/Compose paths.
+- [x] Run `test_openai_authentication_failure_uses_local_extraction` for AC7 in Red and Green.
+- [x] Run `test_scanned_pdf_and_image_frames_use_ocr` and `test_explicit_ocr_command_is_used` for AC8.
+- [x] Run `test_missing_ocr_reports_configuration_error` for AC9 in Red and Green.
+- [x] Verify backend checks and processing with the installed Windows OCR executable and the Compose worker.
 
 ## Verification
+
+### Extraction dependency recovery
+
+- Red. A simulated OpenAI 401 failed the document, the worker ignored the Django OCR setting, and a missing executable produced a generic error.
+- Green. All three regression tests passed. The configured Windows executable resolved to Program Files with no Tesseract on `PATH`. Real OCR passed for the scanned PDF, JPG, PNG, and multi-frame TIFF. The OpenAI 401 test used a simulated response.
+- `python manage.py check`, `python manage.py makemigrations --check --dry-run`, and `python manage.py test` passed. All 42 tests ran without skips.
+- Built the backend image and started the worker and its dependencies in an isolated Compose project. The worker consumed a job through Redis and extracted `DEMO-10012` from the scanned PDF fixture.
 
 ### Documents guide implementation
 

@@ -1,6 +1,9 @@
+from pathlib import Path
+from runpy import run_path
 from types import ModuleType
 from unittest.mock import patch
 
+from celery.app.defaults import DEFAULTS
 from django.apps import apps
 from django.conf import settings
 from django.urls import get_resolver, reverse
@@ -52,3 +55,14 @@ class ConfigurationTests(APITestCase):
         ):
             self.assertEqual(celery_app.main, "config")
             self.assertEqual(celery_app.conf.broker_url, "redis://localhost:6379/2")
+
+    def test_celery_worker_pool_by_platform(self):
+        for platform, expected_pool in (("win32", "solo"), ("linux", "prefork")):
+            with self.subTest(platform=platform), patch("sys.platform", platform):
+                config = run_path(str(Path(__file__).with_name("settings.py")))
+                self.assertEqual(
+                    config.get("CELERY_WORKER_POOL", DEFAULTS["worker_pool"]),
+                    expected_pool,
+                )
+                if platform == "win32":
+                    self.assertEqual(config.get("CELERY_WORKER_CONCURRENCY"), 1)

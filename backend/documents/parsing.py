@@ -1,5 +1,4 @@
 import csv
-import os
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
@@ -8,6 +7,7 @@ from zipfile import BadZipFile, ZipFile
 import pymupdf
 import pytesseract
 import xlrd
+from django.conf import settings
 from openpyxl import load_workbook
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
 
@@ -29,7 +29,6 @@ class Unit:
 
 
 def prepare_ocr(image):
-    pytesseract.pytesseract.tesseract_cmd = os.getenv("TESSERACT_CMD", "tesseract")
     gray = ImageOps.autocontrast(ImageOps.grayscale(ImageOps.exif_transpose(image)))
     if gray.width < 1000:
         factor = min(1400 / gray.width, 2600 / gray.height)
@@ -41,6 +40,7 @@ def prepare_ocr(image):
 
 
 def ocr(image):
+    pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD or "tesseract"
     return pytesseract.image_to_string(prepare_ocr(image), config="--psm 6", timeout=45).strip()
 
 
@@ -78,8 +78,8 @@ def pdf_text(page):
     if len(text) < 40 or (page.get_images() and not header_value(text, "invoice_number")):
         scale = min(2.5, 3200 / max(page.rect.width, page.rect.height))
         pixmap = page.get_pixmap(matrix=pymupdf.Matrix(scale, scale), colorspace=pymupdf.csGRAY)
-        image = prepare_ocr(Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples))
-        recognized = pytesseract.image_to_string(image, config="--psm 6", timeout=45).strip()
+        image = Image.frombytes("L", (pixmap.width, pixmap.height), pixmap.samples)
+        recognized = ocr(image)
         if len(recognized) > len(text):
             if any(TABLE_HEADER.search(line) for line in recognized.splitlines()):
                 items = list(invoice_table_items(recognized.splitlines()))

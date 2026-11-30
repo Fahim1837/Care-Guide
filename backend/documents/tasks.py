@@ -1,9 +1,11 @@
 import logging
+from urllib.error import HTTPError
 
 from celery import shared_task
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.db import transaction
+from pytesseract import TesseractNotFoundError
 
 from .extraction import extract, header_value
 from .models import DeletionJob, Document, Event, Invoice, Source
@@ -95,18 +97,29 @@ def process_document(document_id, attempt):
             text = "\n".join(unit.text for unit in batch)
             if not text.strip():
                 continue
-            local = extract(text)
+            local = data = extract(text)
             if ai:
                 if len(text) > 100_000:
                     # Keep the invoice header and final totals in the model input.
                     model_text = text[:45_000] + "\n[Middle pages omitted]\n" + text[-45_000:]
                 else:
                     model_text = text
-                data = extract(model_text, ai=True)
-                if local["line_items"] and len(text) > 100_000:
-                    data["line_items"] = local["line_items"]
-            else:
-                data = local
+                try:
+                    data = extract(model_text, ai=True)
+                except HTTPError as error:
+                    if error.code != 401:
+                        raise
+                    error.close()
+                    ai = False
+                    logger.warning("OpenAI authentication failed for document %s. Using local extraction.", document_id)
+                    Event.objects.create(
+                        document=document, kind="extraction",
+                        message="OpenAI authentication failed. Used local extraction.",
+                        details={"mode": "local", "reason": "provider_authentication"},
+                    )
+                else:
+                    if local["line_items"] and len(text) > 100_000:
+                        data["line_items"] = local["line_items"]
             label = batch[0].label if len(batch) == 1 else f"{batch[0].label} – {batch[-1].label}"
             issues = checks(data)
             if ai and len(text) > 100_000 and not local["line_items"]:
@@ -130,6 +143,9 @@ def process_document(document_id, attempt):
             })
     except UnreadableDocument as error:
         fail(document_id, attempt, str(error))
+    except TesseractNotFoundError:
+        logger.warning("Tesseract is unavailable for document %s", document_id)
+        fail(document_id, attempt, "OCR requires Tesseract. Configure TESSERACT_CMD on the worker, then retry.")
     except Exception:
         logger.exception("Processing failed for document %s", document_id)
         message = "Processing was interrupted. Retry the file or upload a fresh copy."

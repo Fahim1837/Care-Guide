@@ -11,8 +11,10 @@ https://docs.djangoproject.com/en/6.1/ref/settings/
 """
 
 import os
+import sys
 from datetime import timedelta
 from pathlib import Path
+from shutil import which
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
@@ -92,6 +94,11 @@ PASSWORD_RESET_TIMEOUT = 60 * 60
 
 OPENAI_API_KEY = environment.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = environment.get("OPENAI_MODEL") or "gpt-4.1-mini"
+TESSERACT_CMD = environment.get("TESSERACT_CMD") or which("tesseract")
+if not TESSERACT_CMD and sys.platform == "win32":
+    installed_tesseract = Path(os.environ.get("ProgramFiles", "C:/Program Files")) / "Tesseract-OCR" / "tesseract.exe"
+    if installed_tesseract.is_file():
+        TESSERACT_CMD = str(installed_tesseract)
 MEDIA_ROOT = Path(environment.get("DJANGO_MEDIA_ROOT") or (
     "/data/uploads" if PRODUCTION else BASE_DIR / "media"
 ))
@@ -100,6 +107,10 @@ CELERY_BROKER_URL = environment.get("CELERY_BROKER_URL")
 CELERY_TASK_IGNORE_RESULT = True
 CELERY_BROKER_CONNECTION_TIMEOUT = 3
 CELERY_TASK_PUBLISH_RETRY = False
+if sys.platform == "win32":
+    # Billiard's prefork pool can fail on Windows process synchronization.
+    CELERY_WORKER_POOL = "solo"
+    CELERY_WORKER_CONCURRENCY = 1
 
 MIDDLEWARE = [
     'django.middleware.security.SecurityMiddleware',

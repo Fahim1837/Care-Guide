@@ -15,6 +15,7 @@ RUN apt-get update \
     && install -d -o app -g app /data
 
 COPY backend/ ./
+COPY sample-data/documents /sample-data/documents
 RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
 
 USER app
