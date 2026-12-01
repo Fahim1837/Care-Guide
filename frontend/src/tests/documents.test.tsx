@@ -147,6 +147,20 @@ it('searches by mode, pages, and filters by processing status', async () => {
   }))
 })
 
+it('shows rounded document progress with its accessible value and visible percentage', async () => {
+  rows = [{ ...active, status: 'processing', progress: 55 }]
+  open()
+
+  const progress = await screen.findByRole('progressbar', { name: 'Processing progress' })
+  expect(progress).toHaveAttribute('value', '55')
+  expect(screen.getByText('55%')).toBeVisible()
+  expect(progress).toHaveClass(
+    'rounded-full',
+    '[&::-webkit-progress-value]:rounded-full',
+    '[&::-moz-progress-bar]:rounded-full',
+  )
+})
+
 it('uses a native register table and opens details from the row without intercepting selection', async () => {
   const user = open('/documents?q=invoice')
   const table = await screen.findByRole('table', { name: 'Document register' })

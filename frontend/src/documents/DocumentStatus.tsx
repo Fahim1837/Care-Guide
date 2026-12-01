@@ -12,7 +12,14 @@ export default function DocumentStatus({ document }: { document: DocumentSummary
       </span>
       {document.status === 'processing' && (
         <>
-          <progress className="w-12 accent-primary" aria-label="Processing progress" max={100} value={document.progress} />
+          <progress
+            className="h-3.5 w-12 appearance-none overflow-hidden rounded-full bg-muted-foreground
+              [&::-webkit-progress-bar]:bg-transparent [&::-webkit-progress-value]:rounded-full [&::-webkit-progress-value]:bg-primary
+              [&::-moz-progress-bar]:rounded-full [&::-moz-progress-bar]:bg-primary forced-colors:appearance-auto"
+            aria-label="Processing progress"
+            max={100}
+            value={document.progress}
+          />
           <span className="text-xs tabular-nums">{document.progress}%</span>
         </>
       )}

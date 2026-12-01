@@ -6,6 +6,8 @@ Manage uploaded files, inspect extraction results, and open the associated invoi
 
 The Documents register shares the responsive table used by [Invoices](../../frontend/src/invoices/Invoice.tsx). The `Care Guilde` reference also uses a native table. Here, opening a row carries the register URL to the document detail route so users can return to their results.
 
+The screenshot for the rounded progress request shows a square-ended bar next to the percentage. The `Care Guilde` reference shows the percentage alone in the register.
+
 ## Routes and API contract
 
 - At `/documents`, GET /api/documents/ with q, mode (keyword or semantic), kind, status, offset and limit returns count, results, status_counts and deletable_count. Active processing includes queued files. The register polls while the account has active documents.
@@ -14,6 +16,8 @@ The Documents register shares the responsive table used by [Invoices](../../fron
 - Deleting a single inactive document sends DELETE /api/documents/{id}/. For selected page IDs or all eligible filtered records, POST /api/documents/bulk-delete/ uses ids or all, count and filters. Confirmations describe the linked invoices also removed. The server returns a job and the UI polls GET /api/document-deletions/{id}/ through completion or failure. A stale or active selection can return 409. Failed job polling offers retry and completion displays deleted, skipped and cleanup failure counts.
 
 The register and detail show loading, empty and retryable error states. File selection is retained on upload failure. No external network service is required for local rule-based extraction.
+
+The register, latest upload summary, and detail view use the `status` and `progress` fields to display the processing indicator.
 
 ## Acceptance criteria
 
@@ -25,6 +29,7 @@ The register and detail show loading, empty and retryable error states. File sel
 6. The populated Documents register exposes native table headers for Document, Processing, Results, Added and Actions. Clicking row content opens document details. The selection checkbox and row links and actions continue to handle their own clicks.
 7. Row links display an arrow icon and have an accessible action name. The Actions menu offers Recover for failed documents and opens the document’s recovery details.
 8. The Back to documents link displays a left chevron and returns to the originating register URL.
+9. While a document is processing, its progress bar has a rounded track and fill, with the percentage visible and the value available to assistive technology.
 
 ## TODOs
 
@@ -40,8 +45,17 @@ The register and detail show loading, empty and retryable error states. File sel
 - [x] Run the full frontend suite, lint and build for the shared table.
 - [x] Test AC7 with the icon-only row link and the failed document’s Recover menu item. Run the frontend checks.
 - [x] Test AC8 in the filtered register round trip. Replace the back icon and rerun the frontend checks.
+- [x] Test AC9 in the register with a document at 55% progress.
+- [x] Round the shared document progress track and fill.
+- [x] Rerun the frontend suite, lint, and build for AC9.
 
 ## Verification
+
+### Rounded processing progress
+
+- Red. The focused register test displayed 55% and found the native progress value. It failed on the missing track and fill rounding classes.
+- Green. All 15 Documents tests and all 46 frontend tests passed. `pnpm lint` and `pnpm build` passed. Vite reported its existing bundle size warning.
+- Headless Chromium loaded the production build at `/documents` with a mocked response at 55%. The 48 × 14 px progress bar had a rounded, clipped track, a radius rule for the fill, and the correct native value and visible label.
 
 ### Shared register table
 
