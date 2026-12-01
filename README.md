@@ -44,6 +44,10 @@ pnpm dev
 
 Open `http://localhost:3000`, register, and use the verification code printed in the Django terminal. For a local disposable demo, set `RECRUITER_PASSWORD` and use the Recruiter login. The demo account is disabled in production.
 
+## Production deployment
+
+Build and push the backend image from your workstation, transfer the frontend files over SSH, and start the release on the VPS with Docker Compose. [Production deployment guide](docs/backend/vps-deployment.md)
+
 ## Walkthrough
 
 The [32-second walkthrough](docs/reviews/documents-walkthrough.webm) shows the workflow against the Compose stack.

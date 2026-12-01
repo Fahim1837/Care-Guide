@@ -1,4 +1,4 @@
-name: Publish deployment artifacts
+name: Deploy frontend
 
 on:
   push:
@@ -9,38 +9,64 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: care-guide-frontend-production
+  cancel-in-progress: false
+
 jobs:
-  publish:
-    if: github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+  deploy:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
-    permissions:
-      contents: read
-      packages: write
+
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - name: Build frontend files
-        run: |
-          docker build \
-            --file docker/frontend.Dockerfile \
-            --target dist \
-            --output "type=local,dest=${RUNNER_TEMP}/care-guide-dist" .
-      - name: Publish backend image to GitHub Container Registry
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}-backend"
-          printf '%s' "$GHCR_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
-          docker build \
-            --file docker/backend.Dockerfile \
-            --label "org.opencontainers.image.source=${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}" \
-            --tag "${image}:${GITHUB_SHA}" .
-          docker push "${image}:${GITHUB_SHA}"
-      - name: Upload frontend files
-        uses: actions/upload-artifact@v4
+
+      - uses: actions/setup-node@v6
         with:
-          name: care-guide-frontend-${{ github.sha }}
-          path: ${{ runner.temp }}/care-guide-dist/
-          if-no-files-found: error
+          node-version: '24'
+
+      - name: Build frontend
+        working-directory: frontend
+        run: |
+          npm install --global pnpm@10.28.2
+          pnpm install --frozen-lockfile
+          pnpm build
+
+      - name: Deploy frontend to Nginx container
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          ssh_dir="${RUNNER_TEMP}/deploy-ssh"
+          mkdir -p "$ssh_dir"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          remote_script=$(cat <<'REMOTE'
+          set -eu
+          container=public-nginx
+          web_root=/var/www/care-guide
+          stage=$(mktemp -d)
+          trap 'rm -rf -- "$stage"' EXIT
+
+          tar -xzf - -C "$stage"
+          test -s "$stage/index.html"
+          chmod -R a+rX "$stage"
+          mv "$stage/index.html" "$stage/index.html.new"
+          docker exec --user 0 "$container" mkdir -p "$web_root"
+          docker cp "$stage/." "$container:$web_root/"
+          docker exec --user 0 "$container" mv -f "$web_root/index.html.new" "$web_root/index.html"
+          REMOTE
+          )
+
+          tar -C "frontend/dist" -czf - . |
+            sshpass -e ssh -T -p 22 \
+              -o PreferredAuthentications=password,keyboard-interactive \
+              -o NumberOfPasswordPrompts=1 \
+              -o StrictHostKeyChecking=yes \
+              -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+              "$VPS_USER@$VPS_HOST" "$remote_script"
