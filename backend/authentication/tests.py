@@ -4,10 +4,13 @@ from base64 import urlsafe_b64decode
 from datetime import timedelta
 from hashlib import sha256
 from io import BytesIO
+from pathlib import Path
+from runpy import run_path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
 from django.contrib.auth import get_user_model
+from django.conf import global_settings, settings
 from django.core import mail
 from django.core.cache import cache
 from django.test import override_settings
@@ -172,6 +175,67 @@ class AuthenticationTests(APITestCase):
         self.assertEqual(response.status_code, 200)
         self.assert_bearer_user(response.json()["token"], "google@example.com")
         self.assertEqual(self.post_auth("google/complete", {}).status_code, 401)
+
+    @override_settings(
+        PUBLIC_APP_URL="http://localhost:3000",
+        PUBLIC_API_URL="https://api.example.com",
+        CORS_ALLOWED_ORIGINS=["http://localhost:3000"],
+        CORS_ALLOW_CREDENTIALS=True,
+    )
+    def test_google_completes_through_an_https_tunnel(self):
+        with patch.dict("os.environ", {
+            "DJANGO_ENV": "development",
+            "DJANGO_PUBLIC_API_URL": settings.PUBLIC_API_URL,
+            "DJANGO_ALLOW_CROSS_SITE_SESSION_COOKIE": "1",
+        }):
+            config = run_path(str(Path(settings.BASE_DIR) / "config" / "settings.py"))
+        with self.settings(
+            SESSION_COOKIE_SAMESITE=config.get("SESSION_COOKIE_SAMESITE", global_settings.SESSION_COOKIE_SAMESITE),
+            SESSION_COOKIE_SECURE=config.get("SESSION_COOKIE_SECURE", global_settings.SESSION_COOKIE_SECURE),
+        ):
+            start = self.client.get(reverse("auth-google-start"), secure=True)
+            self.assertEqual(start.status_code, 302)
+            cookie = start.cookies[settings.SESSION_COOKIE_NAME]
+            self.assertEqual(cookie["samesite"], "None")
+            self.assertTrue(cookie["secure"])
+            self.assertTrue(cookie["httponly"])
+
+            state = parse_qs(urlsplit(start.url).query)["state"][0]
+            with patch("authentication.views.GoogleViewSet.fetch_profile", return_value={
+                "sub": "tunnel-google-user", "email": "tunnel@example.com", "email_verified": True,
+            }):
+                callback = self.client.get(
+                    reverse("auth-google-callback"), {"code": "code", "state": state}, secure=True,
+                )
+            self.assertRedirects(callback, "http://localhost:3000/#google-complete", fetch_redirect_response=False)
+
+            complete = reverse("auth-google-complete")
+            request = {"format": "json", "secure": True, "HTTP_ORIGIN": settings.PUBLIC_APP_URL}
+            missing_session = self.client_class().post(complete, {}, **request)
+            self.assertEqual(missing_session.status_code, 401)
+            self.assertEqual(missing_session.json(), {"error": "Google sign-in expired. Please try again."})
+            response = self.client.post(complete, {}, **request)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response["Access-Control-Allow-Origin"], settings.PUBLIC_APP_URL)
+            self.assertEqual(response["Access-Control-Allow-Credentials"], "true")
+            self.assert_bearer_user(response.json()["token"], "tunnel@example.com")
+            self.assertEqual(self.client.post(complete, {}, **request).status_code, 401)
+
+    def test_cross_site_session_cookie_opt_in_is_limited_to_https_development(self):
+        for mode, api_url, enable in (
+            ("development", "https://api.example.com", "0"),
+            ("development", "http://localhost:8000", "1"),
+            ("test", "https://api.example.com", "1"),
+        ):
+            with self.subTest(mode=mode, api_url=api_url, enable=enable), patch.dict("os.environ", {
+                "DJANGO_ENV": mode,
+                "DJANGO_PUBLIC_API_URL": api_url,
+                "DJANGO_ALLOW_CROSS_SITE_SESSION_COOKIE": enable,
+            }):
+                config = run_path(str(Path(settings.BASE_DIR) / "config" / "settings.py"))
+                self.assertEqual(
+                    config.get("SESSION_COOKIE_SAMESITE", global_settings.SESSION_COOKIE_SAMESITE), "Lax",
+                )
 
     def test_google_rejects_bad_state_and_existing_email(self):
         self.start_google()

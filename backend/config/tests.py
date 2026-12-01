@@ -58,7 +58,11 @@ class ConfigurationTests(APITestCase):
 
     def test_celery_worker_pool_by_platform(self):
         for platform, expected_pool in (("win32", "solo"), ("linux", "prefork")):
-            with self.subTest(platform=platform), patch("sys.platform", platform):
+            with (
+                self.subTest(platform=platform),
+                patch("sys.platform", platform),
+                patch.dict("os.environ", {"TESSERACT_CMD": "tesseract"}),
+            ):
                 config = run_path(str(Path(__file__).with_name("settings.py")))
                 self.assertEqual(
                     config.get("CELERY_WORKER_POOL", DEFAULTS["worker_pool"]),
@@ -66,3 +70,9 @@ class ConfigurationTests(APITestCase):
                 )
                 if platform == "win32":
                     self.assertEqual(config.get("CELERY_WORKER_CONCURRENCY"), 1)
+
+    def test_celery_routes_to_a_workspace_queue(self):
+        with patch.dict("os.environ", {"CELERY_TASK_DEFAULT_QUEUE": "test-documents-queue"}):
+            config = run_path(str(Path(__file__).with_name("settings.py")))
+        self.assertEqual(config.get("CELERY_TASK_DEFAULT_QUEUE"), "test-documents-queue")
+        self.assertEqual(config.get("CELERY_WORKER_PREFETCH_MULTIPLIER"), 1)

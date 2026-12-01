@@ -4,10 +4,9 @@ services:
   backend:
     image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the published backend image}
     restart: unless-stopped
-    environment: &backend_environment
-      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?Set DJANGO_SECRET_KEY}
-      DJANGO_ALLOWED_HOSTS: ${DJANGO_ALLOWED_HOSTS:?Set DJANGO_ALLOWED_HOSTS}
-      CELERY_BROKER_URL: redis://redis:6379/0
+    env_file:
+      - .env.production
+    
     command:
       - /bin/sh
       - -ec
@@ -28,10 +27,9 @@ services:
   worker:
     image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the published backend image}
     restart: unless-stopped
-    environment:
-      <<: *backend_environment
-      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      OPENAI_MODEL: ${OPENAI_MODEL:-gpt-4.1-mini}
+    env_file:
+      - .env.production
+
     command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=1"]
     volumes:
       - django_data:/data

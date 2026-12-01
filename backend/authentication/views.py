@@ -157,7 +157,7 @@ class GoogleViewSet(PublicAuthViewSet):
 
     @staticmethod
     def callback_url():
-        return (settings.PUBLIC_API_URL or settings.PUBLIC_APP_URL) + reverse("auth-google-callback")
+        return (settings.PUBLIC_API_URL) + reverse("auth-google-callback")
 
 
     @classmethod
