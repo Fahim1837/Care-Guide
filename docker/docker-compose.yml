@@ -2,11 +2,14 @@ name: care-guide
 
 services:
   backend:
-    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the published backend image}
+    image: &backend-image ${BACKEND_IMAGE:-care-guide-backend:local}
+    build:
+      context: ..
+      dockerfile: docker/backend.Dockerfile
     restart: unless-stopped
     env_file:
-      - .env.production
-    
+      - ../.env.production
+
     command:
       - /bin/sh
       - -ec
@@ -15,9 +18,10 @@ services:
         exec gunicorn --bind=0.0.0.0:8000 config.wsgi:application
     volumes:
       - django_data:/data
-    depends_on:
-      redis:
-        condition: service_healthy
+    networks:
+      default:
+        aliases:
+          - care-guide-backend
     healthcheck:
       test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8000), timeout=3).close()"]
       interval: 5s
@@ -25,10 +29,11 @@ services:
       retries: 12
 
   worker:
-    image: ${BACKEND_IMAGE:?Set BACKEND_IMAGE to the published backend image}
+    image: *backend-image
+    pull_policy: never
     restart: unless-stopped
     env_file:
-      - .env.production
+      - ../.env.production
 
     command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=1"]
     volumes:
@@ -42,28 +47,10 @@ services:
       timeout: 7s
       retries: 6
 
-  redis:
-    image: redis:7-alpine
-    restart: unless-stopped
-    command: ["redis-server", "--appendonly", "yes"]
-    volumes:
-      - redis_data:/data
-    healthcheck:
-      test: ["CMD", "redis-cli", "ping"]
-      interval: 5s
-      timeout: 3s
-      retries: 12
-
-  frontend:
-    image: ${FRONTEND_IMAGE:?Set FRONTEND_IMAGE to the published frontend image}
-    restart: unless-stopped
-    depends_on:
-      backend:
-        condition: service_healthy
-    ports:
-      # Keep this bound to loopback. The host HTTPS proxy must overwrite X-Forwarded-Proto.
-      - "127.0.0.1:${APP_PORT:-3000}:80"
-
 volumes:
   django_data:
-  redis_data:
+
+networks:
+  default:
+    name: ${CARE_GUIDE_NETWORK:-fahim-portfolio}
+    external: true

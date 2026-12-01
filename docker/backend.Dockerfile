@@ -10,7 +10,6 @@ RUN pip install --no-cache-dir -r requirements.txt \
     && install -d -o app -g app /data
 
 COPY backend/ ./
-RUN DJANGO_SECRET_KEY=build-only python manage.py collectstatic --noinput
 
 USER app
 EXPOSE 8000

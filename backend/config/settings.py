@@ -8,6 +8,7 @@ BASE_DIR = Path(__file__).resolve().parent.parent
 DJANGO_ENV = os.environ.get("DJANGO_ENV", "development")
 PRODUCTION = DJANGO_ENV == "production"
 
+development_file = None
 if not PRODUCTION:
     development_file = BASE_DIR.parent / ".env.development"
     environ.Env.read_env(env_file=development_file)
@@ -18,7 +19,11 @@ print("ENVIRONMENT FILE: ", development_file)
 
 SECRET_KEY = os.environ.get("DJANGO_SECRET_KEY", None)
 DEBUG = os.environ.get("DJANGO_DEBUG", None) == "1"
-ALLOWED_HOSTS = ["localhost", "127.0.0.1"]
+ALLOWED_HOSTS = [
+    host.strip()
+    for host in os.environ.get("DJANGO_ALLOWED_HOSTS", "localhost,127.0.0.1").split(",")
+    if host.strip()
+]
 
 if PRODUCTION:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
