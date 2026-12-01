@@ -1,12 +1,18 @@
-from uuid import uuid4
+import logging
+from dataclasses import dataclass
+from math import sumprod
+from uuid import UUID, uuid4
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Case, Count, F, Q, Subquery, When
 from django.http import FileResponse
 from django.shortcuts import get_object_or_404
+from openai import OpenAIError
 from rest_framework.response import Response
 from rest_framework.viewsets import ViewSet
 
+from .embeddings import INDEX_VERSION, embed_query
 from .models import DeletionJob, Document, Event, Invoice, Source
 from .review import ReviewContext, classification_filter, comparison_review_ids, source_location
 from .serializers import (
@@ -26,6 +32,19 @@ from .tasks import ACTIVE_STATUSES, publish_deletion, publish_processing
 from .validation import vector
 
 
+logger = logging.getLogger(__name__)
+MIN_EMBEDDING_SCORE = 0.4
+
+
+@dataclass(frozen=True)
+class ConceptMatch:
+    score: float
+    invoice_id: UUID | None = None
+    source_id: UUID | None = None
+    start: int = 0
+    end: int = 0
+
+
 def paging(request, default=25):
     try:
         return max(0, min(int(request.query_params.get("offset", 0)), 100_000)), max(
@@ -35,13 +54,29 @@ def paging(request, default=25):
         return 0, default
 
 
-def semantic_results(invoices, query):
+def semantic_results(documents, query):
+    invoices = Invoice.objects.filter(document__in=documents)
     search = vector(query)
     scores = {}
     for document_id, invoice_id, features in invoices.order_by("id").values_list("document_id", "id", "search_vector").iterator():
         score = sum(weight * features.get(word, 0) for word, weight in search.items())
-        if score > scores.get(document_id, (0, None))[0]:
-            scores[document_id] = (score, invoice_id)
+        if score and (document_id not in scores or score > scores[document_id].score):
+            scores[document_id] = ConceptMatch(score, invoice_id=invoice_id)
+    sources = Source.objects.filter(document__in=documents, embedding_model=INDEX_VERSION).order_by("position", "id")
+    if not settings.OPENAI_API_KEY or not sources.exists():
+        return scores
+    try:
+        query_vector = embed_query(query)
+    except (OpenAIError, ValueError):
+        logger.warning("Concept query embedding failed. Using invoice term search.")
+        return scores
+    for document_id, source_id, chunks in sources.values_list("document_id", "id", "embeddings").iterator():
+        for chunk in chunks:
+            score = sumprod(query_vector, chunk["vector"])
+            if score >= MIN_EMBEDDING_SCORE and (document_id not in scores or score > scores[document_id].score):
+                scores[document_id] = ConceptMatch(
+                    min(score, 1.0), source_id=source_id, start=chunk["start"], end=chunk["end"],
+                )
     return scores
 
 
@@ -70,7 +105,7 @@ def filtered_documents(records, filters):
     if kind:
         records = records.filter(kind=kind)
     if query and filters.get("mode") == "semantic":
-        scores = semantic_results(Invoice.objects.filter(document__in=records), query)
+        scores = semantic_results(records, query)
         return records.filter(pk__in=scores), scores
     if query:
         sources = Source.objects.filter(document__in=records, text__icontains=query).values("document_id")
@@ -106,7 +141,11 @@ def attach_search_matches(page, query, scores):
     documents = [item.pk for item in page]
     invoices = Invoice.objects.filter(document_id__in=documents).select_related("document")
     if scores is not None:
-        matches = invoices.in_bulk([scores[item.pk][1] for item in page])
+        page_matches = [scores[key] for key in documents]
+        matches = invoices.in_bulk([match.invoice_id for match in page_matches if match.invoice_id])
+        embedded_sources = Source.objects.filter(document_id__in=documents).in_bulk(
+            [match.source_id for match in page_matches if match.source_id]
+        )
         terms = vector(query)
     else:
         matches = {}
@@ -119,7 +158,16 @@ def attach_search_matches(page, query, scores):
         if scores is None and query.casefold() in document.name.casefold():
             document.match = {"kind": "filename", "text": document.name}
             continue
-        invoice = matches.get(scores[document.pk][1] if scores is not None else document.pk)
+        if scores is not None:
+            match = scores[document.pk]
+            source = embedded_sources.get(match.source_id)
+            if source:
+                document.match = {
+                    "kind": "concept", "text": snippet(source.text[match.start:match.end], query),
+                    "position": source.position, "source_label": source.label,
+                }
+                continue
+        invoice = matches.get(scores[document.pk].invoice_id if scores is not None else document.pk)
         if invoice:
             fields = [value for value in invoice.data.values() if isinstance(value, str) and value]
             fields += [item["description"] for item in invoice.data.get("line_items", []) if item.get("description")]
@@ -154,13 +202,13 @@ class DocumentsViewSet(ViewSet):
         if scores is None:
             page = list(records[offset:offset + limit])
         else:
-            keys = sorted(scores, key=lambda key: (-scores[key][0], str(key)))[offset:offset + limit]
+            keys = sorted(scores, key=lambda key: (-scores[key].score, str(key)))[offset:offset + limit]
             lookup = records.in_bulk(keys)
             page = []
             for key in keys:
                 if key in lookup:
                     document = lookup[key]
-                    document.score = round(scores[key][0], 4)
+                    document.score = round(scores[key].score, 4)
                     page.append(document)
         if page:
             result_counts(page, request.user.pk, comparison_review_ids(request.user.pk))
@@ -177,20 +225,22 @@ class DocumentsViewSet(ViewSet):
         payload.is_valid(raise_exception=True)
         documents = []
         try:
+            for file, kind in payload.validated_data["files"]:
+                document = Document(owner=request.user, name=file.name[:255], kind=kind)
+                document.file.save(f"{uuid4().hex}.{kind}", file, save=False)
+                documents.append(document)
             with transaction.atomic():
-                for file, kind in payload.validated_data["files"]:
-                    document = Document(owner=request.user, name=file.name[:255], kind=kind)
-                    document.file.save(f"{uuid4().hex}.{kind}", file, save=False)
-                    documents.append(document)
-                    document.save()
-                    Event.objects.create(document=document, kind="queued")
-                for document in documents:
-                    transaction.on_commit(lambda key=document.pk: publish_processing(key, 1))
+                Document.objects.bulk_create(documents)
+                Event.objects.bulk_create([Event(document=document, kind="queued") for document in documents])
         except Exception:
             for document in documents:
                 document.file.delete(save=False)
             raise
-        return Response({"results": DocumentSerializer(documents, many=True).data}, status=202)
+        for document in documents:
+            transaction.on_commit(lambda key=document.pk: publish_processing(key, 1), robust=True)
+        current = self.documents().in_bulk([document.pk for document in documents])
+        results = [current.get(document.pk, document) for document in documents]
+        return Response({"results": DocumentSerializer(results, many=True).data}, status=202)
 
     def retrieve(self, request, document_id):
         document = get_object_or_404(self.documents(), pk=document_id)

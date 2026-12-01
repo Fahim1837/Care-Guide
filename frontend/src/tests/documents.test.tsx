@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import App from '@/App'
@@ -99,6 +99,71 @@ function open(path = '/documents') {
   render(<App router={router} queryClient={queryClient} />)
   return userEvent.setup({ applyAccept: false })
 }
+
+it('opens the picker from the whole upload panel and with the keyboard', async () => {
+  const user = open('/documents#browse-document-files')
+  const picker = await screen.findByLabelText('Choose files')
+  const openPicker = vi.spyOn(picker, 'click').mockImplementation(() => {})
+  const browse = screen.getByRole('button', { name: 'Browse files' })
+  expect(browse).toHaveFocus()
+
+  await user.click(screen.getByText('Drop files to upload'))
+  expect(openPicker).toHaveBeenCalledTimes(1)
+  await user.click(screen.getByText(/20 files, 100 MiB each/))
+  await user.click(screen.getByText('Browse files'))
+  await user.keyboard('{Enter}[Space]')
+  expect(openPicker).toHaveBeenCalledTimes(5)
+})
+
+it('adds files dropped over the register to the selection and validates the batch', async () => {
+  const user = open()
+  await user.upload(await screen.findByLabelText('Choose files'), new File(['a,b'], 'Picked.csv'))
+  const register = await screen.findByRole('table', { name: 'Document register' })
+  const accepted = new File(['c,d'], 'Dropped.csv')
+  const rejected = new File(['bad'], 'Wrong.exe')
+  const drop = fireEvent.drop(register, { dataTransfer: { types: ['Files'], files: [accepted, rejected] } })
+
+  const selected = within(screen.getByRole('list', { name: 'Selected files' }))
+  expect(selected.getByText('Picked.csv')).toBeVisible()
+  expect(selected.getByText('Dropped.csv')).toBeVisible()
+  expect(selected.getByRole('alert')).toHaveTextContent('Wrong.exe uses an unsupported file format.')
+  expect(drop).toBe(false)
+  expect(screen.getByRole('button', { name: 'Upload 3 files' })).toBeDisabled()
+
+  await user.click(selected.getByRole('button', { name: 'Remove Wrong.exe' }))
+  expect(api.axiosApi).not.toHaveBeenCalledWith(expect.objectContaining({ method: 'POST' }))
+  await user.click(screen.getByRole('button', { name: 'Upload 2 files' }))
+  const upload = vi.mocked(api.axiosApi).mock.calls.find(([request]) => request.method === 'POST')?.[0].data as FormData
+  expect((upload.getAll('files') as File[]).map((file) => file.name)).toEqual(['Picked.csv', 'Dropped.csv'])
+})
+
+it('highlights the upload panel while a file drag is anywhere on the page', async () => {
+  open()
+  const search = await screen.findByRole('searchbox', { name: 'Search documents' })
+  const heading = screen.getByRole('heading', { name: 'Documents' })
+  const browse = screen.getByRole('button', { name: 'Browse files' })
+  const fileDrag = { dataTransfer: { types: ['Files'], files: [], dropEffect: 'none' } }
+  const textDrag = { dataTransfer: { types: ['text/plain'], files: [] } }
+
+  expect(fireEvent.dragOver(search, textDrag)).toBe(true)
+  expect(browse).not.toHaveClass('ring-2')
+  fireEvent.dragEnter(heading, fileDrag)
+  expect(browse).toHaveClass('ring-2')
+  fireEvent.dragEnter(search, fileDrag)
+  fireEvent.dragLeave(heading, fileDrag)
+  expect(fireEvent.dragOver(search, fileDrag)).toBe(false)
+  expect(fileDrag.dataTransfer.dropEffect).toBe('copy')
+  expect(browse).toHaveClass('ring-2')
+  fireEvent.dragLeave(search, fileDrag)
+  expect(browse).not.toHaveClass('ring-2')
+
+  fireEvent.dragEnter(search, fileDrag)
+  fireEvent.drop(search, fileDrag)
+  expect(browse).not.toHaveClass('ring-2')
+  fireEvent.dragEnter(search, fileDrag)
+  fireEvent.dragEnd(search, fileDrag)
+  expect(browse).not.toHaveClass('ring-2')
+})
 
 it('keeps the selected file visible with its own validation and removal control', async () => {
   const user = open()

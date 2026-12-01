@@ -90,8 +90,6 @@ GOOGLE_SCOPE = os.environ.get("GOOGLE_SCOPE").split()
 # OpenAI API
 OPENAI_API_KEY = os.environ.get("OPENAI_API_KEY", "")
 OPENAI_MODEL = os.environ.get("OPENAI_MODEL")
-TESSERACT_CMD = os.environ.get("TESSERACT_CMD")
-
 
 MEDIA_ROOT = Path(os.environ.get("DJANGO_MEDIA_ROOT") or (
     "/data/uploads" if PRODUCTION else BASE_DIR / "media"

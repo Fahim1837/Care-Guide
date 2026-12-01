@@ -1,7 +1,8 @@
-﻿import json
-from urllib.request import Request, urlopen
 import re
+
 from django.conf import settings
+from langchain_core.messages import HumanMessage, SystemMessage
+from langchain_openai import ChatOpenAI
 
 
 FIELDS = ("invoice_number", "invoice_date", "supplier", "customer", "subtotal", "tax", "total", "currency")
@@ -22,7 +23,26 @@ Return null for missing, ambiguous or illegible values. Never infer amounts,
 dates, currencies or identities. Preserve the printed currency code, use
 ISO YYYY-MM-DD for unambiguous dates, and return numerical amounts as decimal
 strings without currency symbols. Return an empty list if no line items are
-visible. Extract a single invoice using its supplied pages or table block."""
+visible. Extract the fields and line items visible in this excerpt of one
+invoice. Keep each visible line item in order, including repeated rows."""
+
+EXTRACTION_CHUNK_SIZE = 12_000
+
+
+def chunk_spans(text, size):
+    """Prefer line or word boundaries while retaining every character."""
+    start = 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            midpoint = start + size // 2
+            boundary = text.rfind("\n", midpoint, end)
+            if boundary < 0:
+                boundary = text.rfind(" ", midpoint, end)
+            if boundary >= 0:
+                end = boundary + 1
+        yield start, end
+        start = end
 
 
 def normalize_label(text):
@@ -86,28 +106,28 @@ def extract_openai(text):
             "items": object_schema(dict.fromkeys(LINE_FIELDS, nullable_string)),
         },
     })
-    body = {
-        "model": settings.OPENAI_MODEL,
-        "store": False,
-        "messages": [
-            {"role": "system", "content": PROMPT},
-            {"role": "user", "content": text},
-        ],
-        "response_format": {
-            "type": "json_schema",
-            "json_schema": {"name": "invoice", "strict": True, "schema": schema},
-        },
-    }
-    request = Request(
-        "https://api.openai.com/v1/chat/completions",
-        data=json.dumps(body).encode(),
-        headers={
-            "Authorization": f"Bearer {settings.OPENAI_API_KEY}",
-            "Content-Type": "application/json",
-        },
+    model = ChatOpenAI(
+        model=settings.OPENAI_MODEL, api_key=settings.OPENAI_API_KEY,
+        timeout=45, max_retries=0, store=False,
     )
-    with urlopen(request, timeout=45) as response:
-        choice = json.load(response)["choices"][0]
-    if choice["finish_reason"] != "stop" or choice["message"].get("refusal"):
-        raise RuntimeError("OpenAI did not return a complete invoice.")
-    return normalize(json.loads(choice["message"]["content"]))
+    extract_chunk = model.with_structured_output(
+        {"title": "invoice", **schema}, method="json_schema", strict=True,
+    )
+    fields = {field: set() for field in FIELDS}
+    items = []
+    for start, end in chunk_spans(text, EXTRACTION_CHUNK_SIZE):
+        chunk = text[start:end]
+        if not chunk.strip():
+            continue
+        result = extract_chunk.invoke([SystemMessage(content=PROMPT), HumanMessage(content=chunk)])
+        if not isinstance(result, dict):
+            raise ValueError("Missing structured invoice output.")
+        result = normalize(result)
+        for field, values in fields.items():
+            if result[field] is not None:
+                values.add(result[field])
+        items.extend(result["line_items"])
+    return normalize({
+        **{field: values.pop() if len(values) == 1 else None for field, values in fields.items()},
+        "line_items": items,
+    })

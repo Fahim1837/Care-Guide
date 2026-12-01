@@ -4,7 +4,7 @@ Upload invoices and related records, monitor extraction, inspect source evidence
 
 ## Local setup
 
-Use Python 3.14, Node 24, pnpm, Redis, and Tesseract with English language data. In the repository root, create `.env.development` with your local settings.
+Use Python 3.14, Node 24, pnpm, and Redis. The backend Python dependencies provide the OCR engine, and the checkout includes its English language data. In the repository root, create `.env.development` with your local settings.
 
 ```dotenv
 DJANGO_SECRET_KEY=replace-with-a-local-random-secret
@@ -28,10 +28,10 @@ python manage.py migrate
 python manage.py runserver
 ```
 
-In a second terminal, activate the same environment and start the worker from `backend/`. On Windows, the worker automatically uses the solo pool and runs one task at a time.
+In a second terminal, activate the same environment and start the worker from `backend/`. The solo pool runs one task at a time on Windows, Linux, and macOS. Set the same `CELERY_TASK_DEFAULT_QUEUE` in Django and Celery. If you run another checkout against the same Redis database, give each checkout its own queue. When moving to a new queue, let pending jobs finish with the old worker before restarting both processes.
 
 ```sh
-celery -A config worker --loglevel=INFO --concurrency=1
+python -m celery -A config worker --pool=solo --loglevel=INFO
 ```
 
 In a third terminal, start the frontend.
@@ -56,7 +56,7 @@ The [32-second walkthrough](docs/reviews/documents-walkthrough.webm) shows the w
 
 ## Extraction and checks
 
-Local extraction is the default. It uses deterministic parsing and Tesseract, and can run offline. Set `OPENAI_API_KEY` and optionally `OPENAI_MODEL` in the worker environment to enable structured provider extraction. Provider mode sends extracted invoice text to the configured model. If OpenAI rejects the API key, the worker records the failure in document activity and continues with local extraction. On Windows the worker finds a standard Tesseract installation under Program Files. For a custom installation, add Tesseract to the worker's PATH or set `TESSERACT_CMD` to the executable in `.env.development` or the worker environment. Restart the worker after changing its configuration. If uploads remain queued, verify that Django and the worker point to the same Redis URL and have access to the same database and media directories.
+Local extraction uses deterministic parsing and can run offline. The worker loads the Tesseract engine from `tesserocr` and reads the project's English language data directly. OCR is ready after installing `backend/requirements.txt` on a supported Python wheel target. Set `OPENAI_API_KEY` in both Django and the worker to enable LangChain extraction and Concept search over embedded source chunks. The worker sends parsed document text to OpenAI and Django sends Concept search queries. Set `OPENAI_MODEL` in the worker to choose the extraction model. Document activity records provider failures, and local extraction and term search continue to work. If uploads remain queued, verify that both processes use the same Redis URL, queue, database, and media directory.
 
 From `backend/`, run `python manage.py check`, `python manage.py makemigrations --check --dry-run`, and `python manage.py test`. From `frontend/`, run `pnpm test`, `pnpm lint`, and `pnpm build`.
 

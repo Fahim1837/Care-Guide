@@ -1,6 +1,6 @@
 import { zodResolver } from '@hookform/resolvers/zod'
 import { FileUp, Upload, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { useForm, useWatch } from 'react-hook-form'
 import { Link, useLocation } from 'react-router-dom'
 import { Button } from '@/components/ui/button'
@@ -69,22 +69,69 @@ export default function DocumentUpload({ onUploaded, register }: { onUploaded: (
   const { hash } = useLocation()
   const [dragging, setDragging] = useState(false)
   const form = useForm<UploadFormValues>({ defaultValues: { files: [] }, resolver: zodResolver(uploadSchema) })
+  const { clearErrors, getValues, setValue } = form
   const files = useWatch({ control: form.control, name: 'files' })
   const invalidBatch = batchError(files)
   const busy = upload.isPending || form.formState.isSubmitting
+  const dragActive = dragging && !busy
   const errors = files.map(fileError)
 
   useEffect(() => {
     if (hash === '#browse-document-files') browse.current?.focus()
   }, [hash])
 
-  function select(next: File[]) {
-    form.clearErrors()
-    form.setValue('files', next)
-  }
+  const select = useCallback((next: File[]) => {
+    clearErrors()
+    setValue('files', next)
+  }, [clearErrors, setValue])
+
+  useEffect(() => {
+    const controller = new AbortController()
+    const { signal } = controller
+    const options = { capture: true, signal }
+    let dragDepth = 0
+
+    function acceptDrag(event: DragEvent) {
+      const transfer = event.dataTransfer
+      if (!transfer?.types.includes('Files')) return
+      event.preventDefault()
+      transfer.dropEffect = busy ? 'none' : 'copy'
+      if (event.type === 'dragenter') dragDepth += 1
+      setDragging(true)
+    }
+
+    function leaveDrag() {
+      // Browsers enter a new element before leaving the previous one.
+      dragDepth = Math.max(0, dragDepth - 1)
+      if (dragDepth === 0) setDragging(false)
+    }
+
+    function endDrag() {
+      dragDepth = 0
+      setDragging(false)
+    }
+
+    function drop(event: DragEvent) {
+      const transfer = event.dataTransfer
+      const incoming = Array.from(transfer?.files ?? [])
+      if (!incoming.length && !transfer?.types.includes('Files')) return
+      event.preventDefault()
+      endDrag()
+      if (!busy && incoming.length) select([...getValues('files'), ...incoming])
+    }
+
+    window.addEventListener('dragenter', acceptDrag, options)
+    window.addEventListener('dragover', acceptDrag, options)
+    window.addEventListener('dragleave', leaveDrag, options)
+    window.addEventListener('dragend', endDrag, options)
+    window.addEventListener('drop', drop, options)
+    window.addEventListener('blur', endDrag, { signal })
+    return () => controller.abort()
+  }, [busy, getValues, select])
 
   return (
     <>
+      {dragActive && <div aria-hidden="true" className="pointer-events-none fixed inset-0 z-50 border-2 border-primary bg-primary/5" />}
       <form className="space-y-3" onSubmit={form.handleSubmit(async ({ files }) => {
         try {
           await upload.mutateAsync(files)
@@ -96,32 +143,30 @@ export default function DocumentUpload({ onUploaded, register }: { onUploaded: (
       })}>
         <input ref={picker} id="document-files" type="file" multiple accept={acceptDocuments} hidden
           aria-label="Choose files" disabled={busy} onChange={(event) => {
-            select([...files, ...Array.from(event.currentTarget.files ?? [])])
+            select([...getValues('files'), ...Array.from(event.currentTarget.files ?? [])])
             event.currentTarget.value = ''
           }} />
-        <div className={'flex flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-4 sm:px-5 ' +
-          (dragging ? 'border-primary bg-primary/10' : 'border-primary/35 bg-card')}
-          onDragOver={(event) => { event.preventDefault(); if (!busy) setDragging(true) }}
-          onDragLeave={(event) => {
-            if (!(event.relatedTarget instanceof Node) || !event.currentTarget.contains(event.relatedTarget)) setDragging(false)
-          }}
-          onDrop={(event) => {
-            event.preventDefault()
-            setDragging(false)
-            if (!busy) select([...files, ...Array.from(event.dataTransfer.files)])
-          }}>
+        <button ref={browse} id="browse-document-files" type="button" disabled={busy}
+          aria-labelledby="browse-document-files-label" aria-describedby="document-upload-help"
+          className={'group flex w-full cursor-pointer flex-wrap items-center gap-3 rounded-xl border border-dashed px-4 py-4 ' +
+            'text-left transition-colors focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary sm:px-5 ' +
+            'disabled:cursor-not-allowed disabled:opacity-50 ' +
+            (dragActive ? 'border-primary bg-primary/10 ring-2 ring-primary/35' : 'border-primary/35 bg-card enabled:hover:border-primary/65')}
+          onClick={() => picker.current?.click()}>
           <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">
             <FileUp aria-hidden="true" className="size-5" />
           </span>
-          <div className="min-w-[12rem] flex-1">
-            <h2 className="font-semibold">Drop files to upload</h2>
-            <p id="document-upload-help" className="mt-0.5 text-xs leading-5 text-muted-foreground">
+          <span className="min-w-0 flex-1 basis-48">
+            <span className="block font-semibold">Drop files to upload</span>
+            <span id="document-upload-help" className="mt-0.5 block text-xs leading-5 text-muted-foreground">
               PDF, JPG, PNG, TIFF, XLSX, XLS or CSV · 20 files, 100 MiB each, 200 MiB per batch
-            </p>
-          </div>
-          <Button ref={browse} id="browse-document-files" type="button" variant="outline" aria-describedby="document-upload-help"
-            disabled={busy} onClick={() => picker.current?.click()}>Browse files</Button>
-        </div>
+            </span>
+          </span>
+          <span id="browse-document-files-label"
+            className="ml-auto inline-flex h-8 items-center rounded-lg border bg-background px-2.5 text-sm font-medium group-hover:bg-muted">
+            Browse files
+          </span>
+        </button>
         {!!files.length && (
           <div className="rounded-xl border bg-card px-4 py-3 sm:px-5">
             <ul className="divide-y" aria-label="Selected files">

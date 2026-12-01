@@ -1,15 +1,15 @@
 import logging
-from urllib.error import HTTPError
 
 from celery import shared_task
 from django.conf import settings
 from django.core.files.storage import default_storage
 from django.db import transaction
-from pytesseract import TesseractNotFoundError
+from openai import AuthenticationError, OpenAIError
 
+from .embeddings import index_sources
 from .extraction import extract, header_value
 from .models import DeletionJob, Document, Event, Invoice, Source
-from .parsing import UnreadableDocument, progress_units
+from .parsing import OCRFailure, UnreadableDocument, progress_units
 from .validation import SPREADSHEETS, checks, identity, invoice_vector
 
 logger = logging.getLogger(__name__)
@@ -91,61 +91,65 @@ def process_document(document_id, attempt):
         table = document.kind in SPREADSHEETS
         batches = list(groups(units, table))
         ai = bool(settings.OPENAI_API_KEY)
+        embedding_enabled = ai
         Event.objects.create(document=document, kind="extraction", details={"mode": "openai" if ai else "local"})
         invoices = []
         for index, batch in enumerate(batches, 1):
             text = "\n".join(unit.text for unit in batch)
             if not text.strip():
                 continue
-            local = data = extract(text)
+            data = extract(text)
             if ai:
-                if len(text) > 100_000:
-                    # Keep the invoice header and final totals in the model input.
-                    model_text = text[:45_000] + "\n[Middle pages omitted]\n" + text[-45_000:]
-                else:
-                    model_text = text
                 try:
-                    data = extract(model_text, ai=True)
-                except HTTPError as error:
-                    if error.code != 401:
-                        raise
-                    error.close()
+                    data = extract(text, ai=True)
+                except (OpenAIError, ValueError) as error:
                     ai = False
-                    logger.warning("OpenAI authentication failed for document %s. Using local extraction.", document_id)
+                    authentication_failed = isinstance(error, AuthenticationError)
+                    if authentication_failed:
+                        embedding_enabled = False
+                    reason = "provider_authentication" if authentication_failed else "provider_unavailable"
+                    message = (
+                        "OpenAI authentication failed." if authentication_failed else "OpenAI extraction failed."
+                    )
+                    logger.warning("%s Using local extraction for document %s.", message, document_id)
                     Event.objects.create(
                         document=document, kind="extraction",
-                        message="OpenAI authentication failed. Used local extraction.",
-                        details={"mode": "local", "reason": "provider_authentication"},
+                        message=f"{message} Used local extraction.",
+                        details={"mode": "local", "reason": reason},
                     )
-                else:
-                    if local["line_items"] and len(text) > 100_000:
-                        data["line_items"] = local["line_items"]
             label = batch[0].label if len(batch) == 1 else f"{batch[0].label} – {batch[-1].label}"
             issues = checks(data)
-            if ai and len(text) > 100_000 and not local["line_items"]:
-                issues.append("The invoice exceeded model input limits. Review omitted pages for line items.")
             invoices.append(Invoice(
                 owner_id=document.owner_id, document=document, source=label[:250], identity=identity(data), data=data,
                 issues=issues, review=bool(issues), search_vector=invoice_vector(data),
             ))
             if index % max(1, len(batches) // 35) == 0:
-                scope.update(progress=55 + 43 * index // len(batches))
+                scope.update(progress=55 + 40 * index // len(batches))
+        sources = [
+            Source(document=document, position=index, label=unit.label, text=unit.text)
+            for index, unit in enumerate(units, 1)
+        ]
+        if embedding_enabled:
+            try:
+                index_sources(sources)
+            except (OpenAIError, ValueError):
+                logger.warning("Embeddings failed for document %s. Invoice term search is available.", document_id)
+                for source in sources:
+                    source.embeddings = []
+                    source.embedding_model = ""
+                Event.objects.create(
+                    document=document, kind="indexing", message="Embeddings were unavailable. Invoice term search is available.",
+                )
         with transaction.atomic():
             if not scope.filter(status="processing").update(status="completed", progress=100):
                 return
-            Source.objects.bulk_create([
-                Source(document=document, position=index, label=unit.label, text=unit.text)
-                for index, unit in enumerate(units, 1)
-            ], batch_size=500)
+            Source.objects.bulk_create(sources, batch_size=500)
             Invoice.objects.bulk_create(invoices, batch_size=500)
             Event.objects.create(document=document, kind="completed", details={
                 "sources": len(units), "invoices": len(invoices),
             })
-    except UnreadableDocument as error:
+    except (UnreadableDocument, OCRFailure) as error:
         fail(document_id, attempt, str(error))
-    except TesseractNotFoundError:
-        logger.warning("Tesseract is unavailable for document %s", document_id)
-        fail(document_id, attempt, "OCR requires Tesseract. Configure TESSERACT_CMD on the worker, then retry.")
     except Exception:
         logger.exception("Processing failed for document %s", document_id)
         message = "Processing was interrupted. Retry the file or upload a fresh copy."

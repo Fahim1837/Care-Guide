@@ -23,6 +23,8 @@ class Source(BaseModel):
     position = models.PositiveIntegerField()
     label = models.CharField(max_length=200)
     text = models.TextField()
+    embedding_model = models.CharField(max_length=64, blank=True)
+    embeddings = models.JSONField(default=list)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["document", "position"], name="unique_document_position")]

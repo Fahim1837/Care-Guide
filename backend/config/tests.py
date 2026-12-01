@@ -61,7 +61,6 @@ class ConfigurationTests(APITestCase):
             with (
                 self.subTest(platform=platform),
                 patch("sys.platform", platform),
-                patch.dict("os.environ", {"TESSERACT_CMD": "tesseract"}),
             ):
                 config = run_path(str(Path(__file__).with_name("settings.py")))
                 self.assertEqual(

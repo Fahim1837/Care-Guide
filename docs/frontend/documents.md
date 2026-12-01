@@ -6,6 +6,8 @@ Manage uploaded files, inspect extraction results, and open the associated invoi
 
 The Documents register shares the responsive table used by [Invoices](../../frontend/src/invoices/Invoice.tsx). The `Care Guilde` reference also uses a native table. Here, opening a row carries the register URL to the document detail route so users can return to their results.
 
+The provided upload panel is the entry point for browsing and dropping files. The `Care Guilde` reference opens the picker from its Browse button and limits drops to the upload panel.
+
 The screenshot for the rounded progress request shows a square-ended bar next to the percentage. The `Care Guilde` reference shows the percentage alone in the register.
 
 ## Routes and API contract
@@ -19,6 +21,8 @@ The register and detail show loading, empty and retryable error states. File sel
 
 The register, latest upload summary, and detail view use the `status` and `progress` fields to display the processing indicator.
 
+On `/documents`, clicking the upload panel opens the native file picker. Dragging files into the browser viewport shows a page outline and highlights the upload panel. Dropping files adds them to the current selection for validation and explicit submission. The drop highlight clears when the files leave, the drag is cancelled, or the files are dropped. The picker and file selection are disabled during submission.
+
 ## Acceptance criteria
 
 1. Users can search, filter and page the register and see queued, processing, completed and failed states.
@@ -30,6 +34,9 @@ The register, latest upload summary, and detail view use the `status` and `progr
 7. Row links display an arrow icon and have an accessible action name. The Actions menu offers Recover for failed documents and opens the document’s recovery details.
 8. The Back to documents link displays a left chevron and returns to the originating register URL.
 9. While a document is processing, its progress bar has a rounded track and fill, with the percentage visible and the value available to assistive technology.
+10. Clicking the text, Browse files control, or any other part of the upload panel opens the file picker. The panel can also open the picker with Enter or Space, and the existing Browse files link target focuses it.
+11. Dropping files anywhere in the Documents register viewport adds them to the current selection. The same validation and explicit Upload action apply to all selected files.
+12. A file drag anywhere in the viewport highlights the panel and outlines the viewport. The effect persists when the pointer moves between page elements and clears on drop, exit, or cancellation. Dragging text or links leaves the upload panel idle.
 
 ## TODOs
 
@@ -48,8 +55,19 @@ The register, latest upload summary, and detail view use the `status` and `progr
 - [x] Test AC9 in the register with a document at 55% progress.
 - [x] Round the shared document progress track and fill.
 - [x] Rerun the frontend suite, lint, and build for AC9.
+- [x] Test AC10 by clicking and using the keyboard to open the picker.
+- [x] Test AC11 by dropping files over the register and checking selection and validation.
+- [x] Test AC12 by dragging files across elements, dropping or leaving the viewport, and dragging non-file content.
+- [x] Make the full upload panel interactive and handle file drops across the Documents viewport.
+- [x] Run the frontend suite, lint, build, and browser verification for AC10 through AC12.
 
 ## Verification
+
+### Document upload panel and viewport
+
+- Red. The three focused tests failed when clicking panel text, dropping a file over the register, and dragging a file into the page. The picker stayed closed, the file was absent from the selection, and the panel stayed idle.
+- Green. All 18 Documents tests and all 49 frontend tests passed. `pnpm lint` and `pnpm build` passed. Vite reported its existing bundle size warning.
+- Chromium opened the native file picker from the panel on desktop and at 390 px. A browser-driven file drag over the search field and a register row highlighted the viewport and panel. The highlight cleared on viewport exit and drop. Dropping a CSV over the row appended it to the picked file and left the Upload button available.
 
 ### Rounded processing progress
 

@@ -2,23 +2,28 @@ import csv
 import re
 from dataclasses import dataclass
 from datetime import date, datetime
+from pathlib import Path
 from zipfile import BadZipFile, ZipFile
 
 import pymupdf
-import pytesseract
 import xlrd
-from django.conf import settings
 from openpyxl import load_workbook
 from PIL import Image, ImageOps, ImageSequence, UnidentifiedImageError
+from tesserocr import PSM, PyTessBaseAPI
 
 from .extraction import ALIASES, LINE_FIELDS, header_value, normalize_label
 
 KINDS = {"pdf", "jpg", "jpeg", "png", "tiff", "tif", "xlsx", "xls", "csv"}
 MAX_UNITS = 100_000
+TESSDATA_DIR = Path(__file__).resolve().with_name("tessdata")
 
 
 class UnreadableDocument(ValueError):
     """A known problem with the uploaded file that requires a fresh copy."""
+
+
+class OCRFailure(RuntimeError):
+    """An OCR error with guidance for retrying the original file."""
 
 
 @dataclass
@@ -40,8 +45,17 @@ def prepare_ocr(image):
 
 
 def ocr(image):
-    pytesseract.pytesseract.tesseract_cmd = settings.TESSERACT_CMD or "tesseract"
-    return pytesseract.image_to_string(prepare_ocr(image), config="--psm 6", timeout=45).strip()
+    try:
+        engine = PyTessBaseAPI(path=str(TESSDATA_DIR), lang="eng", psm=PSM.SINGLE_BLOCK)
+    except RuntimeError as error:
+        raise OCRFailure(
+            "English OCR language data could not be loaded. Restore the worker's bundled data, then retry."
+        ) from error
+    with engine:
+        engine.SetImage(prepare_ocr(image))
+        if not engine.Recognize(timeout=45_000):
+            raise OCRFailure("OCR timed out. Retry the file or upload a clearer copy.")
+        return engine.GetUTF8Text().strip()
 
 
 TABLE_HEADER = re.compile(

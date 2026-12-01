@@ -1,18 +1,16 @@
-import json
 from io import BytesIO
 from pathlib import Path
-from shutil import which
 from tempfile import TemporaryDirectory
-from unittest.mock import patch
-from urllib.error import HTTPError
+from unittest.mock import call, patch
 
 from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.core.files.uploadedfile import SimpleUploadedFile
+from django.db import connection
 from django.test import TestCase, override_settings
 from django.urls import reverse
+from openai import AuthenticationError
 from PIL import Image
-from pytesseract import TesseractNotFoundError
 from rest_framework.test import APITestCase
 
 from .extraction import FIELDS, normalize
@@ -55,6 +53,43 @@ class DocumentsAPITests(APITestCase):
 
     def test_authentication(self):
         self.assertEqual(self.client.get(self.route()).status_code, 401)
+
+    def test_batch_keeps_originals_when_one_publication_fails(self):
+        self.client.force_authenticate(self.user)
+        files = [SimpleUploadedFile(f"invoice-{index}.csv", b"Invoice Number,Total\nABC,25\n") for index in range(3)]
+        storage = Document._meta.get_field("file").storage
+        database_savepoints = []
+        initial_savepoints = len(connection.savepoint_ids)
+
+        def save_original(*args, **kwargs):
+            database_savepoints.append(len(connection.savepoint_ids))
+            return save(*args, **kwargs)
+
+        save = storage.save
+        with (
+            patch.object(storage, "save", side_effect=save_original),
+            patch("documents.tasks.process_document.delay", side_effect=[None, OSError("broker unavailable"), None]) as publish,
+        ):
+            with self.assertLogs("documents.tasks", level="ERROR"), self.captureOnCommitCallbacks(execute=True):
+                response = self.client.post(self.route(), {"files": files}, format="multipart")
+                publish.assert_not_called()
+        self.assertEqual(response.status_code, 202)
+        results = response.data["results"]
+        self.assertEqual(publish.call_args_list, [call(row["id"], 1) for row in results])
+        self.assertEqual(
+            list(Document.objects.order_by("name").values_list("status", flat=True)),
+            ["queued", "failed", "queued"],
+        )
+        for row in results:
+            download = self.client.get(self.route("file", row["id"]))
+            self.assertEqual(download.status_code, 200)
+            self.assertEqual(b"".join(download.streaming_content), b"Invoice Number,Total\nABC,25\n")
+        with patch("documents.tasks.process_document.delay") as publish:
+            with self.captureOnCommitCallbacks(execute=True):
+                retry = self.client.post(self.route("retry", results[1]["id"]))
+            self.assertEqual(retry.status_code, 202)
+            publish.assert_called_once_with(results[1]["id"], 2)
+        self.assertEqual(database_savepoints, [initial_savepoints] * 3)
 
     def test_review_counts_comparison_decisions_and_owner_scope(self):
         self.client.force_authenticate(self.user)
@@ -124,6 +159,38 @@ class DocumentsAPITests(APITestCase):
         self.assertIn("Laptop stand", matched["match"]["text"])
         keyword = self.client.get(self.route(), {"q": "z123"}).data["results"][0]
         self.assertEqual(keyword["match"]["position"], 2)
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    def test_concept_search_returns_owned_chunk_and_falls_back_to_invoice_terms(self):
+        self.client.force_authenticate(self.user)
+        direction = [1.0, *[0.0] * 255]
+        owner_document = Document.objects.create(owner=self.user, name="Receipt.pdf", kind="pdf", status="completed")
+        foreign_document = Document.objects.create(owner=self.other, name="Private.pdf", kind="pdf", status="completed")
+        source_text = "Opening note. Bicycle drivetrain service"
+        for document in (owner_document, foreign_document):
+            Source.objects.create(
+                document=document, position=2, label="Page 2", text=source_text,
+                embedding_model="text-embedding-3-small:256",
+                embeddings=[{"start": 14, "end": len(source_text), "vector": direction}],
+            )
+        data = normalize({"line_items": [{"description": "Laptop stand"}]})
+        invoice = Invoice.objects.create(
+            owner=self.user, document=owner_document, source="Page 2", data=data, search_vector=invoice_vector(data),
+        )
+        with patch("documents.embeddings.OpenAIEmbeddings") as embeddings:
+            embed_query = embeddings.return_value.embed_query
+            embed_query.return_value = direction
+            response = self.client.get(self.route(), {"q": "cycling maintenance", "mode": "semantic"})
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual([row["id"] for row in response.data["results"]], [str(owner_document.pk)])
+            self.assertEqual(response.data["results"][0]["match"], {
+                "kind": "concept", "position": 2, "source_label": "Page 2", "text": "Bicycle drivetrain service",
+            })
+            embed_query.side_effect = ValueError("embedding service unavailable")
+            with self.assertLogs(level="WARNING"):
+                fallback = self.client.get(self.route(), {"q": "computer", "mode": "semantic"})
+        self.assertEqual(fallback.status_code, 200)
+        self.assertEqual(fallback.data["results"][0]["match"]["invoice_id"], str(invoice.pk))
 
     def test_upload_list_download_and_owner_scope(self):
         self.client.force_authenticate(self.user)
@@ -253,9 +320,9 @@ class DocumentTaskTests(TestCase):
         conflicting = workbook.invoices.get(data__invoice_number="DEMO-00001")
         self.assertIn("Subtotal plus tax differs from total.", conflicting.issues)
 
+    @override_settings(TESSERACT_CMD="missing-tesseract")
+    @patch.dict("os.environ", {"PATH": "", "TESSDATA_PREFIX": "missing-tessdata"})
     def test_scanned_pdf_and_image_frames_use_ocr(self):
-        if not which(settings.TESSERACT_CMD or "tesseract"):
-            self.skipTest("Tesseract is required for OCR fixtures.")
         for name, reference, label in [
             ("08-invoice.jpg", "DEMO-10008", "Image 1"),
             ("09-low-contrast.png", "DEMO-10009", "Image 1"),
@@ -280,58 +347,138 @@ class DocumentTaskTests(TestCase):
         self.assertIn("damaged", damaged.error)
         self.assertFalse(damaged.invoices.exists())
 
+    @override_settings(OPENAI_API_KEY="test-key")
+    def test_long_invoice_sends_all_chunks_to_langchain(self):
+        from .parsing import Unit
+
+        lines = [
+            "Invoice Number: LONG-1",
+            *["a" * 1000] * 55,
+            "Item: Middle marker | 1 | 5 | 5",
+            "Item: Middle marker | 1 | 5 | 5",
+            *["b" * 1000] * 55,
+            "Total: 10",
+        ]
+        text = "\n".join(lines)
+        document = self.create_document(b"unused")
+        with (
+            patch("documents.tasks.progress_units", return_value=[Unit("Page 1", text)]),
+            patch("documents.extraction.ChatOpenAI") as chat,
+            patch("documents.tasks.index_sources"),
+        ):
+            invoke = chat.return_value.with_structured_output.return_value.invoke
+            invoke.side_effect = lambda messages: normalize({
+                "invoice_number": "LONG-1" if "LONG-1" in messages[1].content else None,
+                "total": "10" if "Total: 10" in messages[1].content else None,
+                "line_items": [{"description": "Middle marker", "amount": "5"}] * messages[1].content.count("Middle marker"),
+            })
+            process_document.run(str(document.pk), 1)
+        chunks = [invocation.args[0][1].content for invocation in invoke.call_args_list]
+        self.assertGreater(len(chunks), 1)
+        self.assertEqual("".join(chunks), text)
+        self.assertLessEqual(max(map(len, chunks)), 12_000)
+        self.assertEqual(document.sources.get().text, text)
+        data = document.invoices.get().data
+        self.assertEqual((data["invoice_number"], data["total"]), ("LONG-1", "10"))
+        self.assertEqual([item["description"] for item in data["line_items"]], ["Middle marker"] * 2)
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    def test_worker_saves_embeddings_with_source_offsets(self):
+        from .parsing import Unit
+
+        text = "Invoice Number: INDEX-1\n" + "item description\n" * 200
+        document = self.create_document(b"unused")
+        with (
+            patch("documents.tasks.progress_units", return_value=[Unit("Page 1", text)]),
+            patch("documents.extraction.ChatOpenAI") as chat,
+            patch("documents.embeddings.OpenAIEmbeddings") as embeddings,
+        ):
+            chat.return_value.with_structured_output.return_value.invoke.return_value = normalize({
+                "invoice_number": "INDEX-1",
+            })
+            embed_documents = embeddings.return_value.embed_documents
+            embed_documents.side_effect = lambda chunks: [[2.0, *[0.0] * 255] for _ in chunks]
+            process_document.run(str(document.pk), 1)
+        document.refresh_from_db()
+        self.assertEqual(document.status, "completed", document.error)
+        source = document.sources.get()
+        self.assertEqual(source.embedding_model, "text-embedding-3-small:256")
+        self.assertGreater(len(source.embeddings), 1)
+        chunks = [text[item["start"]:item["end"]] for item in source.embeddings]
+        self.assertEqual("".join(chunks), text)
+        self.assertLessEqual(max(map(len, chunks)), 1600)
+        self.assertEqual(chunks, embed_documents.call_args.args[0])
+        self.assertTrue(all(item["vector"] == [1.0, *[0.0] * 255] for item in source.embeddings))
+
+    @override_settings(OPENAI_API_KEY="test-key")
+    def test_invalid_embeddings_leave_the_invoice_available(self):
+        document = self.create_document(b"Invoice Number,Total\nABC,25\n")
+        with (
+            patch("documents.extraction.ChatOpenAI") as chat,
+            patch("documents.embeddings.OpenAIEmbeddings") as embeddings,
+            self.assertLogs("documents.tasks", level="WARNING"),
+        ):
+            chat.return_value.with_structured_output.return_value.invoke.return_value = normalize({
+                "invoice_number": "ABC", "total": "25",
+            })
+            embeddings.return_value.embed_documents.return_value = [None]
+            process_document.run(str(document.pk), 1)
+        document.refresh_from_db()
+        self.assertEqual(document.status, "completed", document.error)
+        self.assertEqual(document.invoices.get().data["invoice_number"], "ABC")
+        self.assertEqual(document.sources.get().embeddings, [])
+        self.assertTrue(document.events.filter(kind="indexing").exists())
+
     @override_settings(OPENAI_API_KEY="rejected-key")
     def test_openai_authentication_failure_uses_local_extraction(self):
-        error = HTTPError("https://api.openai.com", 401, "Unauthorized", {}, None)
-        with patch("documents.extraction.urlopen", side_effect=error) as send:
+        from httpx import Request, Response
+
+        response = Response(401, request=Request("POST", "https://api.openai.com/v1/chat/completions"))
+        error = AuthenticationError("Unauthorized", response=response, body=None)
+        with patch("documents.extraction.ChatOpenAI", side_effect=error) as chat:
             document = self.process_fixture("06-conflicting-register.xlsx")
         self.assertEqual(document.status, "completed", document.error)
-        send.assert_called_once()
+        chat.assert_called_once()
         self.assertEqual(set(document.invoices.values_list("data__invoice_number", flat=True)), {
             "DEMO-00001", "DEMO-10006",
         })
         fallback = document.events.get(kind="extraction", details__mode="local")
         self.assertEqual(fallback.details["reason"], "provider_authentication")
 
-    @override_settings(TESSERACT_CMD="configured-tesseract")
-    def test_explicit_ocr_command_is_used(self):
-        def recognize(*args, **kwargs):
-            from pytesseract.pytesseract import tesseract_cmd
-
-            self.assertEqual(tesseract_cmd, "configured-tesseract")
-            return "Invoice Number: SCAN-1\nTotal: 25"
-
-        with patch("documents.parsing.pytesseract.image_to_string", side_effect=recognize):
-            document = self.process_fixture("08-invoice.jpg")
-        self.assertEqual(document.status, "completed", document.error)
-        self.assertEqual(document.invoices.get().data["invoice_number"], "SCAN-1")
-
-    def test_missing_ocr_reports_configuration_error(self):
-        with patch("documents.parsing.pytesseract.image_to_string", side_effect=TesseractNotFoundError):
+    def test_missing_ocr_data_reports_configuration_error(self):
+        with patch("documents.parsing.TESSDATA_DIR", Path(settings.MEDIA_ROOT)):
             document = self.process_fixture("11-image-only.pdf")
         self.assertEqual(document.status, "failed")
-        self.assertIn("Tesseract", document.error)
+        self.assertIn("English OCR language data", document.error)
         self.assertEqual(document.events.get(kind="failed").message, document.error)
         self.assertTrue(document.file.storage.exists(document.file.name))
         self.assertFalse(document.invoices.exists())
+
+    def test_ocr_timeout_preserves_original(self):
+        with patch("documents.parsing.PyTessBaseAPI") as engine:
+            recognizer = engine.return_value
+            recognizer.Recognize.return_value = False
+            document = self.process_fixture("08-invoice.jpg")
+        self.assertEqual(document.status, "failed")
+        self.assertIn("OCR timed out", document.error)
+        self.assertTrue(document.file.storage.exists(document.file.name))
+        self.assertFalse(document.invoices.exists())
+        recognizer.Recognize.assert_called_once_with(timeout=45_000)
+        recognizer.GetUTF8Text.assert_not_called()
 
     @override_settings(OPENAI_API_KEY="test-key", OPENAI_MODEL="test-model")
     def test_openai_extracts_a_structured_invoice(self):
         document = self.create_document(b"Invoice Number,Total\nABC,25\n")
         extracted = {**dict.fromkeys(FIELDS), "invoice_number": "ABC", "total": "25", "line_items": []}
-        response = BytesIO(json.dumps({"choices": [{
-            "finish_reason": "stop",
-            "message": {"content": json.dumps(extracted)},
-        }]}).encode())
-        with patch("documents.extraction.urlopen", return_value=response) as send:
+        with patch("documents.extraction.ChatOpenAI") as chat, patch("documents.tasks.index_sources"):
+            structured = chat.return_value.with_structured_output
+            structured.return_value.invoke.return_value = extracted
             process_document.run(str(document.pk), 1)
-        request = send.call_args.args[0]
-        body = json.loads(request.data)
-        self.assertEqual(request.get_header("Authorization"), "Bearer test-key")
-        self.assertEqual(body["model"], "test-model")
-        self.assertFalse(body["store"])
-        self.assertEqual(body["response_format"]["type"], "json_schema")
-        self.assertIn("ABC", body["messages"][1]["content"])
+        self.assertEqual(chat.call_args.kwargs["api_key"], "test-key")
+        self.assertEqual(chat.call_args.kwargs["model"], "test-model")
+        self.assertFalse(chat.call_args.kwargs["store"])
+        self.assertEqual(structured.call_args.kwargs, {"method": "json_schema", "strict": True})
+        self.assertIn("ABC", structured.return_value.invoke.call_args.args[0][1].content)
         document.refresh_from_db()
         self.assertEqual(document.status, "completed")
         self.assertEqual(document.invoices.get().data, extracted)
