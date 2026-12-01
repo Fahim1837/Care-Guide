@@ -1,2 +1,0 @@
-invoice_number,invoice_date,supplier,customer,subtotal,tax,total,currency,description,quantity,unit_price,amount
-DEMO-00001,2025-01-02,Sample Supplier 2,Sample Customer 2,32.00,2.56,34.56,USD,Laptop stand,2,16.00,32.00
