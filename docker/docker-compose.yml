@@ -2,7 +2,7 @@ name: care-guide
 
 services:
   backend:
-    image: &backend-image ${BACKEND_IMAGE:-care-guide-backend:local}
+    image: &backend-image ghcr.io/fahim1837/care-guide-backend:latest
     build:
       context: ..
       dockerfile: docker/backend.Dockerfile

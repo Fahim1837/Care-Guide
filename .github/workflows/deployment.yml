@@ -52,7 +52,9 @@ jobs:
           context: .
           file: docker/backend.Dockerfile
           push: true
-          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+          tags: |
+            ${{ env.IMAGE }}:${{ env.TAG }}
+            ${{ env.IMAGE }}:latest
 
       - name: Deploy backend (pull, migrate, restart)
         shell: bash
@@ -69,11 +71,13 @@ jobs:
 
           remote_script=$(cat <<'REMOTE'
           set -eu
-          cd "$HOME/docker-service-deployment/care-guide"
+          # The VPS holds a clone of the repo; .env.production sits in its root.
+          cd "$HOME/docker-service-deployment/Care-Guide"
+          git pull --ff-only origin master
 
           # Remember the deployed tag so later `docker compose up` runs reuse it.
           echo "BACKEND_IMAGE=$IMAGE:$TAG" > image.env
-          compose="docker compose --env-file image.env"
+          compose="docker compose -f docker/docker-compose.yml --env-file image.env"
 
           docker pull "$IMAGE:$TAG"
           $compose run --rm --no-deps backend python manage.py migrate --noinput
@@ -88,7 +92,7 @@ jobs:
             -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
             "$VPS_USER@$VPS_HOST" "IMAGE='$IMAGE' TAG='$TAG'; export IMAGE TAG; $remote_script"
 
-      - name: Deploy frontend (dist to care-guide/dist)
+      - name: Deploy frontend (dist to Care-Guide/dist)
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -103,7 +107,7 @@ jobs:
 
           remote_script=$(cat <<'REMOTE'
           set -eu
-          target="$HOME/docker-service-deployment/care-guide/dist"
+          target="$HOME/docker-service-deployment/Care-Guide/dist"
           stage=$(mktemp -d)
           trap 'rm -rf -- "$stage"' EXIT
 
