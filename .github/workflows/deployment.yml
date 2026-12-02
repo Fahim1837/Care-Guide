@@ -72,7 +72,7 @@ jobs:
           remote_script=$(cat <<'REMOTE'
           set -eu
           # The VPS holds a clone of the repo; .env.production sits in its root.
-          cd "$HOME/docker-service-deployment/Care-Guide"
+          cd "$HOME/Care-Guide"
           git pull --ff-only origin master
 
           # Remember the deployed tag so later `docker compose up` runs reuse it.
