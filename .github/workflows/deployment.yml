@@ -1,4 +1,4 @@
-name: Deploy frontend
+name: Deploy
 
 on:
   push:
@@ -8,10 +8,14 @@ on:
 
 permissions:
   contents: read
+  packages: write
 
 concurrency:
-  group: care-guide-frontend-production
+  group: care-guide-production
   cancel-in-progress: false
+
+env:
+  IMAGE: ghcr.io/fahim1837/care-guide-backend
 
 jobs:
   deploy:
@@ -21,6 +25,9 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
+
+      - name: Set image tag (first 6 characters of the commit SHA)
+        run: echo "TAG=${GITHUB_SHA::6}" >> "$GITHUB_ENV"
 
       - uses: actions/setup-node@v6
         with:
@@ -33,7 +40,21 @@ jobs:
           pnpm install --frozen-lockfile
           pnpm build
 
-      - name: Deploy frontend to Nginx container
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build and push backend image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: docker/backend.Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}:${{ env.TAG }}
+
+      - name: Deploy backend (pull, migrate, restart)
         shell: bash
         env:
           VPS_HOST: ${{ secrets.VPS_HOST }}
@@ -48,18 +69,61 @@ jobs:
 
           remote_script=$(cat <<'REMOTE'
           set -eu
-          container=public-nginx
-          web_root=/var/www/care-guide
+          cd "$HOME/docker-service-deployment/care-guide"
+
+          # Remember the deployed tag so later `docker compose up` runs reuse it.
+          echo "BACKEND_IMAGE=$IMAGE:$TAG" > image.env
+          compose="docker compose --env-file image.env"
+
+          docker pull "$IMAGE:$TAG"
+          $compose run --rm --no-deps backend python manage.py migrate --noinput
+          $compose up -d --no-build backend worker
+          REMOTE
+          )
+
+          sshpass -e ssh -T -p 22 \
+            -o PreferredAuthentications=password,keyboard-interactive \
+            -o NumberOfPasswordPrompts=1 \
+            -o StrictHostKeyChecking=yes \
+            -o "UserKnownHostsFile=$ssh_dir/known_hosts" \
+            "$VPS_USER@$VPS_HOST" "IMAGE='$IMAGE' TAG='$TAG'; export IMAGE TAG; $remote_script"
+
+      - name: Deploy frontend (dist to care-guide/dist)
+        shell: bash
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          SSHPASS: ${{ secrets.VPS_PASSWORD }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          umask 077
+          ssh_dir="${RUNNER_TEMP}/deploy-ssh"
+          mkdir -p "$ssh_dir"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$ssh_dir/known_hosts"
+
+          remote_script=$(cat <<'REMOTE'
+          set -eu
+          target="$HOME/docker-service-deployment/care-guide/dist"
           stage=$(mktemp -d)
           trap 'rm -rf -- "$stage"' EXIT
 
           tar -xzf - -C "$stage"
           test -s "$stage/index.html"
           chmod -R a+rX "$stage"
+
+          # Never delete or recreate $target itself: it is bind-mounted into Nginx.
+          mkdir -p "$target"
+          # Assets first, index.html last, so visitors never get an index pointing at missing files.
           mv "$stage/index.html" "$stage/index.html.new"
-          docker exec --user 0 "$container" mkdir -p "$web_root"
-          docker cp "$stage/." "$container:$web_root/"
-          docker exec --user 0 "$container" mv -f "$web_root/index.html.new" "$web_root/index.html"
+          cp -a "$stage/." "$target/"
+          mv -f "$target/index.html.new" "$target/index.html"
+
+          # Drop files from older builds.
+          mv "$stage/index.html.new" "$stage/index.html"
+          (cd "$target" && find . -type f) | while read -r f; do
+            [ -e "$stage/$f" ] || rm -f -- "$target/$f"
+          done
+          find "$target" -mindepth 1 -type d -empty -delete
           REMOTE
           )
 
