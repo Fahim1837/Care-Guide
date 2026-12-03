@@ -35,7 +35,7 @@ services:
     env_file:
       - ../.env.production
 
-    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=1"]
+    command: ["celery", "-A", "config", "worker", "--loglevel=INFO", "--concurrency=3"]
     volumes:
       - django_data:/data
     depends_on:
